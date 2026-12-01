@@ -214,6 +214,13 @@ pub struct Theme {
     /// space or can be clipped.
     #[serde(default = "default_true")]
     pub focus_ring: bool,
+    /// picell: The ring focused controls draw while focus is moved from the keyboard
+    /// ([`gpui::Window::is_keyboard_navigating`] — Tab traversal), even with
+    /// [`Self::focus_ring`] off. It sits a small gap outside the control, solid, in the
+    /// colour this function picks from the theme — a picker rather than a value, so it
+    /// follows theme switches. `None` draws nothing extra.
+    #[serde(skip)]
+    pub navigation_ring: Option<fn(&ThemeColor) -> Hsla>,
     pub transparent: Hsla,
     /// Show the scrollbar mode, default: Scrolling
     #[serde(alias = "scrollbar_show")]
@@ -798,6 +805,7 @@ impl From<&ThemeColor> for Theme {
             popup_shadow_alpha: DEFAULT_SHADOW_ALPHA,
             dialog_shadow_alpha: DEFAULT_SHADOW_ALPHA,
             focus_ring: true,
+            navigation_ring: None,
             scrollbar_mode: ScrollbarMode::default(),
             notification: NotificationSettings::default(),
             list: ListSettings::default(),

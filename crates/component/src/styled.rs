@@ -12,6 +12,10 @@ pub(crate) const FOCUS_RING_WIDTH: Pixels = px(3.);
 pub(crate) const FOCUS_RING_OPACITY: f32 = 0.5;
 /// Gap between a borderless element's edge and a focus line drawn off it, in rem.
 const FOCUS_LINE_GAP: f32 = 0.125;
+/// picell: Thickness of the keyboard navigation ring ([`crate::Theme::navigation_ring`]).
+const NAVIGATION_RING_WIDTH: Pixels = px(2.);
+/// picell: Gap between a control's edge and its keyboard navigation ring.
+const NAVIGATION_RING_GAP: Pixels = px(2.);
 
 /// Ink every layer of a surface's shadow carries — the `rgb(0 0 0 / 0.1)`
 /// shadcn/ui spends at each elevation.
@@ -399,7 +403,16 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
     // off. An application whose layout clips heavily turns it off in the theme
     // and keeps the tinted border, which takes no space.
     let rem_size = window.rem_size();
-    if border_widths(element.style(), rem_size).any(|width| *width > Pixels::ZERO) {
+    let bordered = border_widths(element.style(), rem_size).any(|width| *width > Pixels::ZERO);
+    // picell: focus moved from the keyboard (Tab) shows the navigation ring in place of
+    // the faint focus line — the line would only double it.
+    if let Some(color) = navigation_ring_color(window, cx) {
+        if bordered {
+            element = element.border_color(theme.ring);
+        }
+        return navigation_ring(element, window, color);
+    }
+    if bordered {
         return element.border_color(theme.ring);
     }
 
@@ -425,6 +438,44 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
             .right(inset)
             .bottom(inset)
             .border_1()
+            .border_color(color)
+            .refine_style(&corner_radii_refinement(radius)),
+    )
+}
+
+/// picell: The keyboard navigation ring's colour when one should be drawn now — the
+/// theme opts in ([`crate::Theme::navigation_ring`]) and focus is being moved from the
+/// keyboard ([`Window::is_keyboard_navigating`]). Call it only for a focused element.
+pub(crate) fn navigation_ring_color(window: &Window, cx: &App) -> Option<Hsla> {
+    let theme = cx.theme();
+    let pick = theme.navigation_ring?;
+    window.is_keyboard_navigating().then(|| pick(&theme.colors))
+}
+
+/// picell: Paint the keyboard navigation ring — a solid band a small gap outside the
+/// element's border, following its corners. Like [`focus_ring`] it takes no layout space,
+/// so a clipping ancestor needs a few pixels of room around the element.
+pub(crate) fn navigation_ring<T: Styled + ParentElement>(
+    mut element: T,
+    window: &Window,
+    color: Hsla,
+) -> T {
+    let rem_size = window.rem_size();
+    let border_widths = border_widths(element.style(), rem_size);
+    let outset = NAVIGATION_RING_GAP + NAVIGATION_RING_WIDTH;
+    let radius = corner_radii(element.style(), rem_size).map(|value| *value + outset);
+    element.child(
+        div()
+            .when(cfg!(test), |this| {
+                this.debug_selector(|| "navigation-ring".into())
+            })
+            .flex_none()
+            .absolute()
+            .top(-(outset + border_widths.top))
+            .left(-(outset + border_widths.left))
+            .right(-(outset + border_widths.right))
+            .bottom(-(outset + border_widths.bottom))
+            .border(NAVIGATION_RING_WIDTH)
             .border_color(color)
             .refine_style(&corner_radii_refinement(radius)),
     )

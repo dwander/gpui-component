@@ -220,10 +220,14 @@ impl Root {
         root.update(cx, |root, cx| f(root, window, cx))
     }
     fn on_action_tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
+        // picell: Tab moves focus from the keyboard — focused controls show the navigation
+        // ring until the next pointer press (`Window::is_keyboard_navigating`).
+        window.set_keyboard_navigating();
         advance_focus(window, cx, Window::focus_next);
     }
 
     fn on_action_tab_prev(&mut self, _: &TabPrev, window: &mut Window, cx: &mut Context<Self>) {
+        window.set_keyboard_navigating();
         advance_focus(window, cx, Window::focus_prev);
     }
 

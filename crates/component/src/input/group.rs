@@ -181,6 +181,10 @@ impl RenderOnce for InputGroup {
         let radius = theme.radius;
         let foreground = theme.foreground;
         let show_ring = theme.focus_ring && self.focus_ring;
+        // picell: Tab 으로 들어온 포커스면 링이 꺼진 테마에서도 키보드 탐색 링을 그린다.
+        let navigation_ring = (focused && !disabled && !show_ring && self.focus_ring)
+            .then(|| crate::styled::navigation_ring_color(window, cx))
+            .flatten();
         let motion = theme.motion_tokens();
         let duration = motion.duration_fast;
         let easing = motion.easing_move.clone();
@@ -237,6 +241,9 @@ impl RenderOnce for InputGroup {
             .when(appearance.ring.is_some(), |this| this.border_color(border))
             .when_some(appearance.ring.filter(|_| show_ring), |this, ring| {
                 crate::styled::focus_ring(this, window, ring)
+            })
+            .when_some(navigation_ring, |this, color| {
+                crate::styled::navigation_ring(this, window, color)
             })
             .when_some(state.filter(|_| !disabled), |this, state| {
                 this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
