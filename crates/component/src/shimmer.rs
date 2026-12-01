@@ -278,7 +278,7 @@ impl ShimmerGlyphs {
         let text_align = window.text_style().text_align;
         let mut line_origin = bounds.origin;
 
-        window.paint_layer(bounds, |window| {
+        let paint = |window: &mut Window| {
             for wrapped_line in layout.line_layouts() {
                 let line = &wrapped_line.unwrapped_layout;
                 let baseline_offset = point(
@@ -353,7 +353,12 @@ impl ShimmerGlyphs {
 
                 line_origin.y += wrapped_line.size(line_height).height;
             }
-        });
+        };
+        // GPUI Fast keeps the layer bounds to record scroll layers.
+        #[cfg(feature = "gpui-fast")]
+        window.paint_layer(bounds, paint);
+        #[cfg(not(feature = "gpui-fast"))]
+        window.paint_layer(paint);
     }
 }
 

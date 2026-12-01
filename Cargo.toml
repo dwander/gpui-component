@@ -31,6 +31,7 @@ members = [
     "examples/system_monitor",
     "examples/focus_trap",
     "examples/tooltip_top_edge",
+    "examples/link_tooltip",
     "examples/sidebar",
     "examples/text_max_lines",
     "examples/text_selection",
@@ -48,34 +49,34 @@ publish = false
 edition = "2024"
 
 [workspace.dependencies]
-gpui-kit = { path = "crates/kit", version = "0.9.0" }
-gpui-component = { path = "crates/component", version = "0.9.0" }
-gpui-base = { path = "crates/base", version = "0.9.0" }
-gpui-component-macros = { path = "crates/component-macros", version = "0.9.0" }
-gpui-kit-assets = { path = "crates/assets", version = "0.9.0" }
-gpui-fps = { path = "crates/fps", version = "0.9.0" }
-gpui-shell = { path = "crates/shell", version = "0.9.0" }
-gpui-webview = { path = "crates/webview", version = "0.9.0" }
+gpui-kit = { path = "crates/kit", version = "0.12.0" }
+gpui-component = { path = "crates/component", version = "0.12.0", default-features = false }
+gpui-base = { path = "crates/base", version = "0.12.0", default-features = false }
+gpui-component-macros = { path = "crates/component-macros", version = "0.12.0" }
+gpui-kit-assets = { path = "crates/assets", version = "0.12.0", default-features = false }
+gpui-fps = { path = "crates/fps", version = "0.12.0", default-features = false }
+gpui-shell = { path = "crates/shell", version = "0.12.0", default-features = false }
+gpui-webview = { path = "crates/webview", version = "0.12.0", default-features = false }
 story = { path = "crates/story" }
 
-# [PiCell 포크 패치] 업스트림은 이 5개를 crates.io 의 `gpui-pre-*`(longbridge 가 재배포하는
-# zed gpui 스냅샷)로 받는다. 우리는 형제 체크아웃 `../gpui-fast`(longbridge/gpui-fast 에 우리 gpui
-# 패치를 얹은 포크)를 쓰므로 경로로 직접 가리킨다 — 앱도 같은 경로를 쓰니 gpui 가 한 벌로 합쳐진다.
-# gpui-fast 의 크레이트는 상류 이름(`gpui` 등)을 그대로 쓴다. (zed 를 직접 쓰던 때는 zed git 을
-# 선언하고 앱의 `[patch]` 로 재지정했다 — 2026-11-10 gpui-fast 전환으로 zed 연결을 끊음.)
+# [PiCell 포크 패치] 업스트림은 GPUI 를 crates.io 의 `gpui-pre-*`(longbridge 가 재배포하는 zed gpui 스냅샷)나
+# `gpui-fast`(longbridge/gpui-fast 배포판)로 받는다. 우리는 형제 체크아웃 `../gpui-fast`(gpui-fast 에 우리 gpui
+# 패치를 얹은 포크)를 경로로 직접 가리킨다 — 앱도 같은 경로를 쓰니 gpui 가 한 벌로 합쳐진다. 포크의 크레이트는
+# 상류 이름(`gpui` 등)을 그대로 쓰므로 `gpui-fast*` 키는 `package` 로 그 이름을 가리킨다.
+# 우리 엔진은 gpui-fast 라 앱이 Kit 크레이트를 `default-features = false, features = ["gpui-fast"]` 로 받는다
+# (2026-12 병합부터 — 상류가 `#[cfg(feature = "gpui-fast")]` 로 엔진별 API 를 가른다). `gpui` 키는 `gpui-pre`
+# 피처 몫이라 우리 빌드엔 켜지지 않지만, 같은 경로로 둬서 켜지더라도 gpui 가 두 벌 되지 않게 한다.
 # ⚠ 업스트림 병합 때마다 이 블록이 되살아나는지 확인할 것.
 gpui = { path = "../gpui-fast/crates/gpui" }
 gpui_platform = { path = "../gpui-fast/crates/gpui_platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui_web = { path = "../gpui-fast/crates/gpui_web" }
+gpui-fast = { path = "../gpui-fast/crates/gpui", package = "gpui" }
+gpui-fast-platform = { path = "../gpui-fast/crates/gpui_platform", package = "gpui_platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui-fast-web = { path = "../gpui-fast/crates/gpui_web", package = "gpui_web" }
 gpui_macros = { path = "../gpui-fast/crates/gpui_macros" }
 reqwest_client = { path = "../gpui-fast/crates/reqwest_client" }
-# gpui-fast 는 선택 의존(`gpui-fast` 피처)이라 우리 빌드에는 끌려오지 않는다. 하위 크레이트가
-# `workspace = true` 로 참조하므로 항목 자체는 지우면 안 된다(매니페스트 파싱이 깨진다).
-gpui-fast = { package = "gpui-fast", version = "0.1.13", features = ["windows-manifest-provided-by-host"] }
-gpui-fast-platform = { package = "gpui-fast-platform", version = "0.1.13", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-gpui-fast-web = { package = "gpui-fast-web", version = "0.1.13" }
 # sum-tree 는 gpui 에 의존하지 않아 이중 링크 위험이 없다 — 업스트림 범프를 따른다.
-sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.11" }
+sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.15" }
 reqwest = { package = "gpui-pre-reqwest", version = "=0.12.15", default-features = false, features = [
     "charset",
     "http2",
@@ -90,7 +91,7 @@ anyhow = "1"
 instant = { version = "0.1", features = ["wasm-bindgen"] }
 log = "0.4"
 lsp-types = { version = "0.97.0", features = ["proposed"] }
-notify = "8.2.0"
+notify = "9.0.0"
 raw-window-handle = "0.6.2"
 ropey = { version = "=2.0.0-beta.1", features = [
     "metric_chars",
@@ -118,7 +119,7 @@ errno = { version = "0.3.14", default-features = false }
 
 [workspace.dependencies.windows]
 features = ["Wdk", "Wdk_System", "Wdk_System_SystemServices"]
-version = "0.58.0"
+version = "0.62"
 
 [workspace.lints.clippy]
 almost_complete_range = "allow"
@@ -130,6 +131,7 @@ manual_is_multiple_of = "allow"
 map_entry = "allow"
 module_inception = "allow"
 non_canonical_partial_ord_impl = "allow"
+redundant_clone = "deny"
 reversed_empty_ranges = "allow"
 single_range_in_vec_init = "allow"
 style = { level = "allow", priority = -1 }

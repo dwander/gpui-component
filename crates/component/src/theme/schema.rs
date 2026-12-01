@@ -71,6 +71,9 @@ pub struct ThemeConfig {
     /// The border radius for large elements like Dialogs and Notifications, default is 8.
     #[serde(rename = "radius.lg")]
     pub radius_lg: Option<usize>,
+    /// The corner radius of client-decorated windows, default is 0.
+    #[serde(rename = "window.radius")]
+    pub window_radius: Option<usize>,
     /// Set shadows in the theme, for example the Input and Button, default is true.
     #[serde(rename = "shadow")]
     pub shadow: Option<bool>,
@@ -474,6 +477,9 @@ pub struct ThemeConfigColors {
     /// Hover background color for ListItem.
     #[serde(rename = "list.hover.background")]
     pub list_hover: Option<SharedString>,
+    /// Text color for the part of a list row that matches the search query.
+    #[serde(rename = "list.highlight.foreground")]
+    pub list_highlight_foreground: Option<SharedString>,
     /// Muted backgrounds such as Skeleton and Switch.
     #[serde(rename = "muted.background")]
     pub muted: Option<SharedString>,
@@ -996,6 +1002,7 @@ impl ThemeColor {
         apply_background_color!(list_even, fallback = tokens.list);
         apply_background_color!(list_head, fallback = tokens.list);
         apply_background_color!(list_hover, fallback = self.accent.opacity(0.6));
+        apply_color!(list_highlight_foreground, fallback = self.blue);
         apply_background_color!(popover, fallback = tokens.background);
         apply_color!(popover_foreground, fallback = self.foreground);
         apply_color!(menu_separator, fallback = self.border);
@@ -1100,7 +1107,7 @@ impl Theme {
                 appearance: config.mode,
                 style: style.clone(),
             });
-            self.highlight_theme = highlight_theme.clone();
+            self.highlight_theme = highlight_theme;
         }
 
         let default_colors = if config.mode.is_dark() {
@@ -1126,6 +1133,9 @@ impl Theme {
         }
         if let Some(radius_lg) = config.radius_lg {
             self.radius_lg = px(radius_lg as f32);
+        }
+        if let Some(window_radius) = config.window_radius {
+            self.window_radius = px(window_radius as f32);
         }
         if let Some(shadow) = config.shadow {
             self.shadow = shadow;
@@ -1225,6 +1235,20 @@ mod tests {
     }
 
     #[test]
+    fn test_apply_config_reads_the_window_radius() {
+        let config = serde_json::from_value::<ThemeConfig>(serde_json::json!({
+            "name": "Rounded",
+            "mode": "dark",
+            "window.radius": 10
+        }))
+        .unwrap();
+        let mut theme = Theme::default();
+        assert_eq!(theme.window_radius, px(0.));
+        theme.apply_config(&std::rc::Rc::new(config));
+        assert_eq!(theme.window_radius, px(10.));
+    }
+
+    #[test]
     fn test_apply_config_reads_the_chart_colors() {
         let config = serde_json::from_value::<ThemeConfig>(serde_json::json!({
             "name": "Palette",
@@ -1257,6 +1281,28 @@ mod tests {
 
         theme.apply_config(&std::rc::Rc::new(ThemeConfig::default()));
         assert_eq!(theme.chart_grid, theme.border.opacity(0.6));
+    }
+
+    #[test]
+    fn test_apply_config_reads_the_list_highlight_foreground_color() {
+        let config = serde_json::from_value::<ThemeConfig>(serde_json::json!({
+            "name": "Highlight",
+            "mode": "light",
+            "colors": {
+                "list.highlight.foreground": "#ff8800"
+            }
+        }))
+        .unwrap();
+
+        let mut theme = Theme::default();
+        theme.apply_config(&std::rc::Rc::new(config));
+        assert_eq!(
+            theme.list_highlight_foreground,
+            try_parse_color("#ff8800").unwrap()
+        );
+
+        theme.apply_config(&std::rc::Rc::new(ThemeConfig::default()));
+        assert_eq!(theme.list_highlight_foreground, theme.blue);
     }
 
     #[test]

@@ -120,8 +120,12 @@ Column::new("price", "Price")
     .sortable()
 
 // Fixed column (pinned to left)
-Column::new("actions", "Actions")
+Column::new("name", "Name")
     .fixed(ColumnFixed::Left)
+
+// Fixed column (pinned to right), must be one of the last columns
+Column::new("actions", "Actions")
+    .fixed(ColumnFixed::Right)
     .resizable(false)
     .movable(false)
 
@@ -512,11 +516,21 @@ DataTable::new(&state)
     .header_row_height(px(48.))     // Taller header rows
     .stripe(true)                   // Alternating row colors
     .bordered(true)                 // Border around table
-    .fixed_cols_border(true)        // Border after the fixed columns
+    .fixed_cols_border(true)        // Border on the inner edge of the fixed columns
     .scrollbar_visible(true, true)  // Vertical, horizontal scrollbars
+    .scrollbar_mode(ScrollbarMode::Always)
 ```
 
 ## Examples
+
+### Filtering, row groups, and inline editing
+
+Run `cargo run -p gpui-kit --example data_table_workflows` for an order table
+with two column filters, collapsible warehouse groups, and editable quantities.
+It keeps application records separate from the visible rows returned by
+`TableDelegate`. Changing a filter or collapsing a group reconciles selection by
+row identity. The inline editor commits by order ID, so a display index never
+acts as the write target.
 
 ### Financial Data Table
 
@@ -699,12 +713,12 @@ impl TableDelegate for MyTableDelegate {
 - `PageUp/PageDown` - Navigate by page
 - `Escape` - Clear selection
 
+Tab and Shift+Tab move focus out of the table in both modes: the table is one tab stop.
+
 ### Cell Selection Mode
 
 - `↑/↓` - Navigate up/down within current column
 - `←/→` - Navigate left/right within current row
-- `Tab` - Move to next cell (right, then next row)
-- `Shift+Tab` - Move to previous cell
 - `Home` - Jump to first cell in current row
 - `End` - Jump to last cell in current row
 - `PageUp/PageDown` - Navigate by page within current column
@@ -755,7 +769,8 @@ impl TableDelegate for MyTableDelegate {
 - `descending()` - Set default sort to descending
 - `text_right()` - Right-align column text
 - `text_center()` - Center-align column text
-- `fixed(ColumnFixed)` - Pin column to left
+- `fixed(ColumnFixed)` - Pin column to left or right; left-fixed columns come first and right-fixed columns last
+- `fixed_left()` / `fixed_right()` - Shorthand for `fixed(ColumnFixed::Left)` / `fixed(ColumnFixed::Right)`
 - `resizable(bool)` - Enable/disable column resizing
 - `movable(bool)` - Enable/disable column moving
 - `selectable(bool)` - Enable/disable column/cell selection

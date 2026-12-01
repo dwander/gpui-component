@@ -91,6 +91,12 @@ SidebarMenuItem::new("Projects")
     ])
 ```
 
+### 键盘导航
+
+含有已启用菜单项的 `SidebarMenu` 占一个 Tab 焦点位置。用上、下方向键在可见且启用的菜单项之间移动，用 Home 或 End 跳到首项或末项。按 Enter 或空格会调用当前菜单项的点击处理函数。
+
+右方向键展开子菜单，或移到其中第一个启用的子项。左方向键收起已展开的子菜单，或移到父项。界面从右向左布局时，左右键互换。Tab 和 Shift+Tab 按窗口的焦点顺序继续移动。
+
 ### 多分组
 
 ```rust
@@ -102,6 +108,28 @@ Sidebar::new()
                     .child(SidebarMenuItem::new("Dashboard").icon(IconName::Home))
                     .child(SidebarMenuItem::new("Analytics").icon(IconName::BarChart))
             )
+    )
+```
+
+### 分组标题操作
+
+使用 `suffix` 在分组标题的末端放置内容，例如向分组中添加项目的按钮。标签会缩短为它让出空间；Sidebar 折叠时，它和标签一起隐藏。
+
+```rust
+SidebarGroup::new("Projects")
+    .suffix(|_, _| {
+        Button::new("new-project")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Plus)
+            .tooltip("New Project")
+            .on_click(|_, _, _| {
+                // Create a project
+            })
+    })
+    .child(
+        SidebarMenu::new()
+            .child(SidebarMenuItem::new("Design Engineering").icon(IconName::Frame))
     )
 ```
 

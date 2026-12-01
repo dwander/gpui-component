@@ -70,7 +70,9 @@ responsible for updating the value), call
 
 A typed out-of-range value is kept while typing, and clamped on blur.
 Stepping follows the web behavior: a step that cannot move the value in the
-pressed direction (e.g. `↓` on a value at or below the `min`) does nothing.
+pressed direction (e.g. `↓` on a value at or below the `min`) does nothing,
+and the step button for that direction is disabled until the value or the
+range changes.
 
 ```rust
 let stepper_input = cx.new(|cx|
@@ -144,6 +146,15 @@ NumberInput::new(&input)
 
 // Small size
 NumberInput::new(&input).small()
+```
+
+### Stepper Buttons
+
+The increment and decrement buttons are rendered by default. Omit them with
+`.stepper(false)`; Up and Down keys continue to step the value:
+
+```rust
+NumberInput::new(&input).stepper(false)
 ```
 
 ### With Prefix and Suffix
@@ -259,6 +270,7 @@ NumberInput::decrement(&number_input, window, cx);
 | `size(size)`                   | Set input size (small, medium, large)      |
 | `prefix(el)`                   | Add prefix element                         |
 | `suffix(el)`                   | Add suffix element                         |
+| `stepper(bool)`                | Render or omit the increment/decrement buttons |
 | `appearance(bool)`             | Enable/disable default styling             |
 | `accessibility_label(str)`     | Name announced by screen readers           |
 | `disabled(bool)`               | Set disabled state                         |
