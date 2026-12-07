@@ -588,6 +588,12 @@ pub struct ThemeConfigColors {
     /// Switch thumb background color.
     #[serde(rename = "switch.thumb.background")]
     pub switch_thumb: Option<SharedString>,
+    /// 꺼진 스위치의 엄지. 기본은 `switch.thumb.background` — 켬·끔이 같은 엄지(예전 그대로).
+    #[serde(rename = "switch.unchecked.thumb.background")]
+    pub switch_unchecked_thumb: Option<SharedString>,
+    /// 꺼진 스위치 트랙의 1px 테두리. 기본은 투명(예전 그대로).
+    #[serde(rename = "switch.unchecked.border")]
+    pub switch_unchecked_border: Option<SharedString>,
     /// Tab background color.
     #[serde(rename = "tab.background")]
     pub tab: Option<SharedString>,
@@ -1031,6 +1037,8 @@ impl ThemeColor {
         apply_background_color!(slider_thumb, fallback = self.primary_foreground);
         apply_background_color!(switch, fallback = tokens.secondary_active);
         apply_background_color!(switch_thumb, fallback = tokens.background);
+        apply_color!(switch_unchecked_thumb, fallback = self.switch_thumb);
+        apply_color!(switch_unchecked_border, fallback = gpui::transparent_black());
         apply_background_color!(tab, fallback = tokens.background);
         apply_background_color!(tab_active, fallback = tokens.background);
         apply_color!(tab_active_foreground, fallback = self.foreground);

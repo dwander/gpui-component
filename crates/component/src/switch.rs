@@ -200,7 +200,17 @@ impl RenderOnce for Switch {
         // would let the track show through the thumb. Fading the track alone
         // lands on the pixels a grouped fade would: the thumb is `background`.
         let disabled_bg = if checked { checked_bg } else { unchecked_bg }.opacity(0.5);
-        let toggle_bg: Background = cx.theme().tokens.switch_thumb.into();
+        // 꺼진 쪽은 엄지와 테두리를 따로 받는다(포크 토큰) — 정하지 않으면 켠 쪽과 같은 엄지·투명 테두리.
+        // 그 엄지가 트랙과 대비가 크면 위의 트랙만 흐리기로는 비활성이 안 보여, 비활성일 때 엄지도 같이 흐린다.
+        let unchecked_thumb = cx.theme().switch_unchecked_thumb;
+        let unchecked_border = cx.theme().switch_unchecked_border;
+        let toggle_bg: Background = if checked {
+            cx.theme().tokens.switch_thumb.into()
+        } else if self.disabled {
+            unchecked_thumb.opacity(0.5).into()
+        } else {
+            unchecked_thumb.into()
+        };
         let disabled_label_color = cx.theme().muted_foreground;
 
         let (bg_width, bg_height) = match self.size {
@@ -298,6 +308,16 @@ impl RenderOnce for Switch {
                         // stays outside it.
                         .when(is_focused && self.focus_ring_enabled, |this| {
                             this.focus_ring_style(window, cx)
+                        })
+                        // 꺼진 쪽 테두리를 정했으면 포커스 뒤에 얹는다 — 포커스 선(옅은 `ring`)이 덮으면 마우스로 누른
+                        // 스위치만 테두리가 흐려진다. 키보드 탐색 링은 테두리 바깥이라 그대로 보인다. 정하지 않았으면
+                        // (투명) 상류 그대로 포커스가 테두리를 물들인다.
+                        .when(!checked && unchecked_border.a > 0., |this| {
+                            this.border_color(if self.disabled {
+                                unchecked_border.opacity(0.5)
+                            } else {
+                                unchecked_border
+                            })
                         })
                         .map(|this| self.tooltip.apply(this))
                         .child(

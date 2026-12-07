@@ -268,6 +268,11 @@ pub struct ThemeColor {
     pub switch: Hsla,
     /// Switch thumb background color.
     pub switch_thumb: Hsla,
+    /// 꺼진 스위치의 엄지 — 켠 쪽은 액센트 트랙이라 또렷한데, 꺼진 쪽이 트랙과 비슷한 톤의 엄지면 스위치가
+    /// 비활성처럼 흐려 보인다. 기본은 [`Self::switch_thumb`].
+    pub switch_unchecked_thumb: Hsla,
+    /// 꺼진 스위치 트랙의 1px 테두리 — 기본은 투명.
+    pub switch_unchecked_border: Hsla,
     /// Tab background color.
     pub tab: Hsla,
     /// Tab active background color.
@@ -486,6 +491,8 @@ define_theme_tokens! {
     popover_foreground,
     menu_separator,
     menu_separator_highlight,
+    switch_unchecked_thumb,
+    switch_unchecked_border,
     primary,
     primary_active,
     primary_foreground,
