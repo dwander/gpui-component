@@ -1,8 +1,13 @@
 use std::{rc::Rc, time::Duration};
 
 use crate::{
-    ActiveTheme, AxisExt, IconName, Sizable, Size, StyledExt, checkbox::checkbox_check_icon,
-    h_flex, text::Text, tooltip::ComponentTooltip, v_flex,
+    ActiveTheme, AxisExt, IconName, Sizable, Size, StyledExt,
+    checkbox::{checkbox_check_icon, unchecked_border_color},
+    h_flex,
+    styled::is_focus_visible,
+    text::Text,
+    tooltip::ComponentTooltip,
+    v_flex,
 };
 use crate::{StyleSized as _, ThemeStyled as _};
 use gpui::{
@@ -183,7 +188,7 @@ impl RenderOnce for Radio {
             .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        let is_focused = focus_handle.is_focused(window);
+        let focus_visible = is_focus_visible(&focus_handle, window);
         let disabled = self.disabled;
         let accessibility_label = self
             .accessibility_label
@@ -193,7 +198,10 @@ impl RenderOnce for Radio {
         let (border_color, bg) = if checked {
             (cx.theme().primary, cx.theme().primary)
         } else {
-            (cx.theme().input, cx.theme().input.opacity(0.5))
+            (
+                unchecked_border_color(cx.theme()),
+                cx.theme().input.opacity(0.5),
+            )
         };
         let (border_color, bg) = if disabled {
             (border_color.opacity(0.5), bg.opacity(0.5))
@@ -223,7 +231,7 @@ impl RenderOnce for Radio {
             .items_start()
             .line_height(relative(1.))
             .rounded(cx.theme().radius * 0.5)
-            .when(is_focused && self.focus_ring_enabled, |this| {
+            .when(focus_visible && self.focus_ring_enabled, |this| {
                 this.focus_ring_style(window, cx)
             })
             .map(|this| match self.size {

@@ -49,14 +49,14 @@ publish = false
 edition = "2024"
 
 [workspace.dependencies]
-gpui-kit = { path = "crates/kit", version = "0.12.0" }
-gpui-component = { path = "crates/component", version = "0.12.0", default-features = false }
-gpui-base = { path = "crates/base", version = "0.12.0", default-features = false }
-gpui-component-macros = { path = "crates/component-macros", version = "0.12.0" }
-gpui-kit-assets = { path = "crates/assets", version = "0.12.0", default-features = false }
-gpui-fps = { path = "crates/fps", version = "0.12.0", default-features = false }
-gpui-shell = { path = "crates/shell", version = "0.12.0", default-features = false }
-gpui-webview = { path = "crates/webview", version = "0.12.0", default-features = false }
+gpui-kit = { path = "crates/kit", version = "0.13.0" }
+gpui-component = { path = "crates/component", version = "0.13.0", default-features = false }
+gpui-base = { path = "crates/base", version = "0.13.0", default-features = false }
+gpui-component-macros = { path = "crates/component-macros", version = "0.13.0" }
+gpui-kit-assets = { path = "crates/assets", version = "0.13.0", default-features = false }
+gpui-fps = { path = "crates/fps", version = "0.13.0", default-features = false }
+gpui-shell = { path = "crates/shell", version = "0.13.0", default-features = false }
+gpui-webview = { path = "crates/webview", version = "0.13.0", default-features = false }
 story = { path = "crates/story" }
 
 # [PiCell 포크 패치] 업스트림은 GPUI 를 crates.io 의 `gpui-pre-*`(longbridge 가 재배포하는 zed gpui 스냅샷)나
@@ -69,6 +69,8 @@ story = { path = "crates/story" }
 # ⚠ 업스트림 병합 때마다 이 블록이 되살아나는지 확인할 것.
 gpui = { path = "../gpui-fast/crates/gpui" }
 gpui_platform = { path = "../gpui-fast/crates/gpui_platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+# 상류 component 의 macOS 테스트(dev-dependency)가 텍스트 시스템을 직접 만든다 — 같은 포크 경로로.
+gpui_apple = { path = "../gpui-fast/crates/gpui_apple" }
 gpui_web = { path = "../gpui-fast/crates/gpui_web" }
 gpui-fast = { path = "../gpui-fast/crates/gpui", package = "gpui" }
 gpui-fast-platform = { path = "../gpui-fast/crates/gpui_platform", package = "gpui_platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
@@ -76,7 +78,7 @@ gpui-fast-web = { path = "../gpui-fast/crates/gpui_web", package = "gpui_web" }
 gpui_macros = { path = "../gpui-fast/crates/gpui_macros" }
 reqwest_client = { path = "../gpui-fast/crates/reqwest_client" }
 # sum-tree 는 gpui 에 의존하지 않아 이중 링크 위험이 없다 — 업스트림 범프를 따른다.
-sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.15" }
+sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.16" }
 reqwest = { package = "gpui-pre-reqwest", version = "=0.12.15", default-features = false, features = [
     "charset",
     "http2",
@@ -88,7 +90,6 @@ reqwest = { package = "gpui-pre-reqwest", version = "=0.12.15", default-features
 ] }
 
 anyhow = "1"
-instant = { version = "0.1", features = ["wasm-bindgen"] }
 log = "0.4"
 lsp-types = { version = "0.97.0", features = ["proposed"] }
 notify = "9.0.0"
@@ -114,6 +115,7 @@ syntect = { version = "5.3.0", default-features = false, features = [
 two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 tracing = "0.1.41"
 wasm-bindgen = "0.2.113"
+web-time = "1"
 # Use errno stub for WASM
 errno = { version = "0.3.14", default-features = false }
 

@@ -12,7 +12,7 @@ use gpui::{
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, RenderOnce, Rgba,
     StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions, Window,
     WindowButton, WindowButtonLayout, WindowControlArea, WindowOptions, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px,
+    linear_gradient, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use smallvec::SmallVec;
@@ -22,8 +22,6 @@ pub const TITLE_BAR_HEIGHT: Pixels = px(34.);
 const TITLE_BAR_LEFT_PADDING: Pixels = px(80.);
 #[cfg(not(target_os = "macos"))]
 const TITLE_BAR_LEFT_PADDING: Pixels = px(12.);
-/// 전체화면에서 왼쪽 여백에 더하는 값 (기존 안쪽 바의 `pl_3`).
-const FULLSCREEN_EXTRA_LEFT_PADDING: Pixels = px(12.);
 
 fn default_title_bar_background(title_bar: Hsla, background: Hsla) -> Background {
     let title_bar_rgb = title_bar.to_rgb();
@@ -51,6 +49,7 @@ pub struct TitleBar {
     children: SmallVec<[AnyElement; 1]>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
     hide_maximize: bool,
+    window_controls: bool,
 }
 
 impl TitleBar {
@@ -61,7 +60,20 @@ impl TitleBar {
             children: SmallVec::new(),
             on_close_window: None,
             hide_maximize: false,
+            window_controls: true,
         }
+    }
+
+    /// Set whether the title bar draws the minimize, maximize and close buttons on
+    /// Windows and Linux, default is `true`.
+    ///
+    /// Turn it off when the window puts its own window buttons among the title bar
+    /// children. It does not touch macOS: the traffic lights belong to the system
+    /// (hide them with `Window::set_native_titlebar_visibility`), and the start
+    /// padding kept for them stays.
+    pub fn window_controls(mut self, visible: bool) -> Self {
+        self.window_controls = visible;
+        self
     }
 
     /// Returns the default title bar options for compatible with the [`crate::TitleBar`].
@@ -483,7 +495,16 @@ impl RenderOnce for TitleBar {
         };
         // The end controls are flush with the end edge, which Linux keeps on
         // the right whatever the direction.
-        let end_corner = if is_linux || !LayoutDirection::global(cx).is_rtl() {
+        let is_rtl = LayoutDirection::global(cx).is_rtl();
+        // Fullscreen adds a start inset. Linux keeps it on the bar, after its
+        // start controls; elsewhere it joins the outer padding, so a padding the
+        // application sets covers it too.
+        let fullscreen_inset = if window.is_fullscreen() && !is_linux {
+            rems(0.75).to_pixels(window.rem_size())
+        } else {
+            px(0.)
+        };
+        let end_corner = if is_linux || !is_rtl {
             Corners {
                 top_right: radii.top_right,
                 ..Default::default()
@@ -503,20 +524,17 @@ impl RenderOnce for TitleBar {
                 .items_center()
                 .justify_between()
                 .h(TITLE_BAR_HEIGHT)
-                // [PiCell] 전체화면 추가 여백도 바깥 여백에 합쳐 둔다 — 안쪽 바에 두면 호출부의 `.pl()` 로
-                // 덮을 수 없어, 좌측 여백을 직접 계산하는 앱이 전체화면에서만 밀린다.
                 // macOS draws its traffic lights on the left whatever the
                 // direction; elsewhere the padding is on the start edge.
                 .map(|this| {
-                    let padding = if window.is_fullscreen() {
-                        TITLE_BAR_LEFT_PADDING + FULLSCREEN_EXTRA_LEFT_PADDING
+                    if is_linux {
+                        this.pl(TITLE_BAR_LEFT_PADDING)
+                    } else if is_macos && is_rtl {
+                        this.pl(TITLE_BAR_LEFT_PADDING).pr(fullscreen_inset)
+                    } else if is_macos {
+                        this.pl(TITLE_BAR_LEFT_PADDING + fullscreen_inset)
                     } else {
-                        TITLE_BAR_LEFT_PADDING
-                    };
-                    if is_macos || is_linux {
-                        this.pl(padding)
-                    } else {
-                        this.ps(padding, cx)
+                        this.ps(TITLE_BAR_LEFT_PADDING + fullscreen_inset, cx)
                     }
                 })
                 .rounded_tl(radii.top_left)
@@ -575,7 +593,7 @@ impl RenderOnce for TitleBar {
                         }
                     },
                 ))
-                .when(is_linux, |this| {
+                .when(is_linux && self.window_controls, |this| {
                     this.child(WindowControls {
                         id: "window-controls-start",
                         buttons: button_layout.left,
@@ -593,6 +611,9 @@ impl RenderOnce for TitleBar {
                         .flex_1()
                         .when(!is_web, |this| {
                             this.window_control_area(WindowControlArea::Drag)
+                                .when(is_linux && window.is_fullscreen(), |this| {
+                                    this.ps(rems(0.75), cx)
+                                })
                                 .when(is_linux && is_client_decorated, |this| {
                                     this.child(
                                         div()
@@ -612,12 +633,14 @@ impl RenderOnce for TitleBar {
                         })
                         .children(self.children),
                 )
-                .child(WindowControls {
-                    id: "window-controls",
-                    buttons: button_layout.right,
-                    corner_radii: end_corner,
-                    on_close_window: self.on_close_window,
-                    hide_maximize: self.hide_maximize,
+                .when(self.window_controls, |this| {
+                    this.child(WindowControls {
+                        id: "window-controls",
+                        buttons: button_layout.right,
+                        corner_radii: end_corner,
+                        on_close_window: self.on_close_window,
+                        hide_maximize: self.hide_maximize,
+                    })
                 }),
         )
     }
@@ -690,11 +713,12 @@ mod tests {
             clicks: clicks.clone(),
         });
         let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                cx.new(|cx| crate::Root::new(view.clone(), window, cx))
+            cx.open_window(Default::default(), {
+                let view = view.clone();
+                move |window, cx| cx.new(|cx| crate::Root::new(view.clone(), window, cx))
             })
-            .unwrap()
         });
+        let window = cx.foreground_executor().block_test(window).unwrap();
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         (cx, clicks)
@@ -736,6 +760,109 @@ mod tests {
         let (mut cx, _) = open(cx);
         let button = cx.debug_bounds(BUTTON).expect("the button is drawn");
         click_with_drift(&mut cx, point(button.left() - px(100.), button.center().y));
+    }
+
+    const CONTENT: &str = "title-bar-content";
+
+    struct Bar {
+        window_controls: bool,
+        start_padding: Option<Pixels>,
+    }
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            TitleBar::new()
+                .window_controls(self.window_controls)
+                .when_some(self.start_padding, |this, padding| this.pl(padding))
+                .child(
+                    div()
+                        .w(px(100.))
+                        .debug_selector(|| CONTENT.to_string())
+                        .child("App"),
+                )
+        }
+    }
+
+    fn open_bar(
+        window_controls: bool,
+        start_padding: Option<Pixels>,
+        cx: &mut TestAppContext,
+    ) -> VisualTestContext {
+        cx.update(crate::init);
+        let view = cx.new(|_| Bar {
+            window_controls,
+            start_padding,
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), {
+                let view = view.clone();
+                move |window, cx| cx.new(|cx| crate::Root::new(view.clone(), window, cx))
+            })
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx
+    }
+
+    #[cfg(feature = "test-support")]
+    fn has_window_controls(cx: &mut VisualTestContext) -> bool {
+        use gpui::ElementId;
+
+        cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &ElementId::from("window-controls"))
+                .is_some()
+        })
+    }
+
+    fn content_start(cx: &mut VisualTestContext) -> Pixels {
+        cx.debug_bounds(CONTENT)
+            .expect("the content is drawn")
+            .left()
+    }
+
+    fn enter_fullscreen(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.toggle_fullscreen();
+            // A real platform reports the resize that comes with fullscreen,
+            // which redraws every view; the test window does not.
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn window_controls_can_be_turned_off(cx: &mut TestAppContext) {
+        let mut shown = open_bar(true, None, cx);
+        assert!(has_window_controls(&mut shown));
+        let mut hidden = open_bar(false, None, cx);
+        assert!(!has_window_controls(&mut hidden));
+    }
+
+    #[gpui::test]
+    fn fullscreen_adds_an_inset_to_the_default_padding(cx: &mut TestAppContext) {
+        let mut cx = open_bar(true, None, cx);
+        assert_eq!(content_start(&mut cx), TITLE_BAR_LEFT_PADDING);
+        enter_fullscreen(&mut cx);
+        let inset = cx.update(|window, _| rems(0.75).to_pixels(window.rem_size()));
+        assert_eq!(content_start(&mut cx), TITLE_BAR_LEFT_PADDING + inset);
+    }
+
+    /// Linux keeps the fullscreen inset on the drag area, after its start controls.
+    #[cfg(not(target_os = "linux"))]
+    #[gpui::test]
+    fn a_set_padding_covers_the_fullscreen_inset(cx: &mut TestAppContext) {
+        let mut cx = open_bar(false, Some(px(8.)), cx);
+        assert_eq!(content_start(&mut cx), px(8.));
+        enter_fullscreen(&mut cx);
+        assert_eq!(content_start(&mut cx), px(8.));
+    }
+
+    #[test]
+    fn test_title_bar_builder() {
+        assert!(TitleBar::new().window_controls);
+        assert!(!TitleBar::new().window_controls(false).window_controls);
     }
 
     #[test]
