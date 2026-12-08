@@ -155,11 +155,16 @@ impl DialogButtonProps {
             .clone()
             .unwrap_or_else(|| t!("Dialog.ok").into());
 
+        let ok_variant = self.ok_variant.unwrap_or(ButtonVariant::Primary);
         DialogButton {
             anchor_key: "dialog-ok-anchor",
             button: Button::new("ok")
                 .label(ok_text)
-                .with_variant(self.ok_variant.unwrap_or(ButtonVariant::Primary)),
+                .with_variant(ok_variant)
+                // picell: the default OK takes the app's main-action tone, `primary` + `outline`
+                // (the app's `AccentButton::accent`) — a filled accent stood out alone on the
+                // dialog. Danger and other variants stay as they are.
+                .when(ok_variant == ButtonVariant::Primary, |button| button.outline()),
             action: Rc::new(Confirm { secondary: false }),
         }
         .into_any_element()
