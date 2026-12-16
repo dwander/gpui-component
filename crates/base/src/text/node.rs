@@ -1138,6 +1138,7 @@ pub struct InlineNode {
     pub(crate) marks: Vec<(Range<usize>, TextMark)>,
     /// Rendered UTF-8 byte spans paired with their exact Markdown source spans.
     pub(crate) source_segments: Vec<SourceSegment>,
+    pub(crate) soft_break_ranges: Vec<Range<usize>>,
 
     pub(super) state: Arc<Mutex<InlineState>>,
 }
@@ -1149,6 +1150,7 @@ impl PartialEq for InlineNode {
             && self.custom == other.custom
             && self.marks == other.marks
             && self.source_segments == other.source_segments
+            && self.soft_break_ranges == other.soft_break_ranges
     }
 }
 
@@ -1286,22 +1288,44 @@ impl MarkdownSource {
         if start >= end {
             return;
         }
-        let mut cursor = start;
-        for (range, mark) in marks {
+        // Marks overlap (a parent mark covers its children's) and need not be
+        // sorted, but one piece carries one mark: cut the selection at every
+        // mark edge and merge the marks active on each part. Emitting each
+        // mark's range over the text would write the overlap twice.
+        let mut boundaries = vec![start, end];
+        for (range, _) in marks {
             let lo = range.start.max(start);
             let hi = range.end.min(end);
-            if lo >= hi {
-                continue;
+            if lo < hi {
+                boundaries.push(lo);
+                boundaries.push(hi);
             }
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let mut cursor = start;
+        for part in boundaries.windows(2) {
+            let (lo, hi) = (part[0], part[1]);
             if cursor < lo {
                 self.push_str(&text[cursor..lo]);
             }
-            self.push_marked(&text[lo..hi], mark);
+            let mut mark = TextMark::default();
+            let mut marked = false;
+            for (range, candidate) in marks {
+                if range.start <= lo && hi <= range.end {
+                    mark.merge(candidate.clone());
+                    marked = true;
+                }
+            }
+            if marked {
+                self.push_marked(&text[lo..hi], &mark);
+            } else {
+                self.push_str(&text[lo..hi]);
+            }
             cursor = hi;
         }
-        if cursor < end {
-            self.push_str(&text[cursor..end]);
-        }
+        debug_assert_eq!(cursor, end);
     }
 
     fn push_images(&mut self, images: &[String]) {
@@ -1638,6 +1662,7 @@ impl InlineNode {
             custom_selection: Arc::default(),
             marks: vec![],
             source_segments: vec![],
+            soft_break_ranges: vec![],
             state: Arc::new(Mutex::new(InlineState::default())),
         }
     }
@@ -1665,6 +1690,14 @@ impl InlineNode {
     /// The text of the run (the fallback text of a custom node, empty for an image).
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The Markdown soft breaks as UTF-8 byte ranges in [Self::text].
+    ///
+    /// Each range covers the space displayed for the break, or is empty at
+    /// the join when the break displays no space. Hard breaks are excluded.
+    pub fn soft_break_ranges(&self) -> &[Range<usize>] {
+        &self.soft_break_ranges
     }
 
     /// The image, when this run is an image.
@@ -7356,6 +7389,27 @@ mod tests {
             })),
             "[x](https://example.com \"Tip\")"
         );
+    }
+
+    /// A parent mark covers its children's, so the marks of one run overlap.
+    /// Copying such a run writes each byte once, with every mark on it.
+    #[test]
+    fn paragraph_selected_source_keeps_overlapping_marks() {
+        let children = vec![InlineNode::new("abcd").marks(vec![
+            (0..2, TextMark::default().underline()),
+            (0..4, TextMark::default().strikethrough()),
+        ])];
+        let paragraph = paragraph_with_children(children);
+        set_paragraph_selection(&paragraph, 0..4);
+        assert_eq!(paragraph.selected_source(), "~~<u>ab</u>cd~~");
+
+        let children = vec![InlineNode::new("bold code").marks(vec![
+            (5..9, TextMark::default().code()),
+            (0..9, TextMark::default().bold()),
+        ])];
+        let paragraph = paragraph_with_children(children);
+        set_paragraph_selection(&paragraph, 0..9);
+        assert_eq!(paragraph.selected_source(), "**bold `code`**");
     }
 
     /// A block the selection covers whole comes straight from the source, so it

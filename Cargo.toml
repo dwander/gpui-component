@@ -8,6 +8,7 @@ members = [
     "crates/component-macros",
     "crates/story",
     "crates/story-web",
+    "crates/native-http",
     "crates/component",
     "crates/assets",
     "crates/fps",
@@ -45,41 +46,48 @@ members = [
 resolver = "2"
 
 [workspace.package]
-publish = false
 edition = "2024"
 
 [workspace.dependencies]
-gpui-kit = { path = "crates/kit", version = "0.13.0" }
-gpui-component = { path = "crates/component", version = "0.13.0", default-features = false }
-gpui-base = { path = "crates/base", version = "0.13.0", default-features = false }
-gpui-component-macros = { path = "crates/component-macros", version = "0.13.0" }
-gpui-kit-assets = { path = "crates/assets", version = "0.13.0", default-features = false }
-gpui-fps = { path = "crates/fps", version = "0.13.0", default-features = false }
-gpui-shell = { path = "crates/shell", version = "0.13.0", default-features = false }
-gpui-webview = { path = "crates/webview", version = "0.13.0", default-features = false }
-story = { path = "crates/story" }
+gpui-kit = { path = "crates/kit", version = "1.0.0" }
+gpui-component = { path = "crates/component", version = "1.0.0", default-features = false }
+gpui-base = { path = "crates/base", version = "1.0.0", default-features = false }
+gpui-component-macros = { path = "crates/component-macros", version = "1.0.0" }
+gpui-kit-assets = { path = "crates/assets", version = "1.0.0", default-features = false }
+gpui-fps = { path = "crates/fps", version = "1.0.0", default-features = false }
+gpui-webview = { path = "crates/webview", version = "1.0.0", default-features = false }
 
-# [PiCell 포크 패치] 업스트림은 GPUI 를 crates.io 의 `gpui-pre-*`(longbridge 가 재배포하는 zed gpui 스냅샷)나
-# `gpui-fast`(longbridge/gpui-fast 배포판)로 받는다. 우리는 형제 체크아웃 `../gpui-fast`(gpui-fast 에 우리 gpui
-# 패치를 얹은 포크)를 경로로 직접 가리킨다 — 앱도 같은 경로를 쓰니 gpui 가 한 벌로 합쳐진다. 포크의 크레이트는
-# 상류 이름(`gpui` 등)을 그대로 쓰므로 `gpui-fast*` 키는 `package` 로 그 이름을 가리킨다.
+# [PiCell 포크 패치] 업스트림은 GPUI 를 crates.io 의 공식 `gpui`(0.3)나 `gpui-fast`(longbridge/gpui-fast 배포판)로
+# 받는다. 우리는 형제 체크아웃 `../gpui-fast`(gpui-fast 에 우리 gpui 패치를 얹은 포크)를 경로로 직접 가리킨다 —
+# 앱도 같은 경로를 쓰니 gpui 가 한 벌로 합쳐진다. 포크의 크레이트는 상류 이름(`gpui`·`gpui_platform_apple` 등,
+# v0.1.23 부터 플랫폼·렌더러 크레이트가 `gpui_platform_*`·`gpui_renderer_*` 로 개명)을 그대로 쓰므로 키는
+# `package` 로 그 이름을 가리킨다.
 # 우리 엔진은 gpui-fast 라 앱이 Kit 크레이트를 `default-features = false, features = ["gpui-fast"]` 로 받는다
-# (2026-12 병합부터 — 상류가 `#[cfg(feature = "gpui-fast")]` 로 엔진별 API 를 가른다). `gpui` 키는 `gpui-pre`
-# 피처 몫이라 우리 빌드엔 켜지지 않지만, 같은 경로로 둬서 켜지더라도 gpui 가 두 벌 되지 않게 한다.
+# (상류가 `#[cfg(feature = "gpui-fast")]` 로 엔진별 API 를 가른다). `gpui` 키는 `gpui-pre` 피처 몫이라 우리
+# 빌드엔 켜지지 않지만, 같은 경로로 둬서 켜지더라도 gpui 가 두 벌 되지 않게 한다.
+# 매크로(`gpui_macros`)·`sum-tree`·`reqwest` 는 상류 선택(crates.io)을 따른다 — gpui 타입을 정의하지 않아 두 벌
+# 링크될 일이 없고, 매크로는 상류가 백엔드를 고르려고 일부러 그 판을 쓴다(아래 상류 주석).
 # ⚠ 업스트림 병합 때마다 이 블록이 되살아나는지 확인할 것.
 gpui = { path = "../gpui-fast/crates/gpui" }
-gpui_platform = { path = "../gpui-fast/crates/gpui_platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui_platform = { path = "../gpui-fast/crates/gpui_platform", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
 # 상류 component 의 macOS 테스트(dev-dependency)가 텍스트 시스템을 직접 만든다 — 같은 포크 경로로.
-gpui_apple = { path = "../gpui-fast/crates/gpui_apple" }
-gpui_web = { path = "../gpui-fast/crates/gpui_web" }
+gpui_apple = { path = "../gpui-fast/crates/gpui_platform_apple", package = "gpui_platform_apple" }
+gpui_web = { path = "../gpui-fast/crates/gpui_platform_web", package = "gpui_platform_web", default-features = false }
 gpui-fast = { path = "../gpui-fast/crates/gpui", package = "gpui" }
-gpui-fast-platform = { path = "../gpui-fast/crates/gpui_platform", package = "gpui_platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-gpui-fast-web = { path = "../gpui-fast/crates/gpui_web", package = "gpui_web" }
-gpui_macros = { path = "../gpui-fast/crates/gpui_macros" }
-reqwest_client = { path = "../gpui-fast/crates/reqwest_client" }
-# sum-tree 는 gpui 에 의존하지 않아 이중 링크 위험이 없다 — 업스트림 범프를 따른다.
-sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.16" }
-reqwest = { package = "gpui-pre-reqwest", version = "=0.12.15", default-features = false, features = [
+gpui-fast-platform = { path = "../gpui-fast/crates/gpui_platform", package = "gpui_platform", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+gpui-fast-web = { path = "../gpui-fast/crates/gpui_platform_web", package = "gpui_platform_web", default-features = false }
+# The Kit re-exports GPUI's macros from this snapshot instead of official
+# `gpui-macros`: its output names GPUI through the Kit (`::gpui_kit::`) when the
+# caller depends on gpui-kit, so `#[derive(Action)]`, `#[gpui_kit::test]` and the
+# rest resolve to the selected backend (official or Fast) in crates that do not
+# depend on GPUI themselves. Official `gpui-macros` emits `::gpui::` and would
+# bind to whichever `gpui` crate the caller happens to have, or none.
+# Otherwise the expansion matches `gpui-macros` 0.3.0, except that paths stay
+# relative (`gpui::`) in crates without gpui-kit and `#[bench]` names the
+# caller's own `criterion` crate.
+gpui_macros = { package = "gpui-pre-macros", version = "=0.3.16" }
+sum-tree = { package = "gpui_sum_tree", version = "=0.3.0" }
+reqwest = { version = "0.12.15", default-features = false, features = [
     "charset",
     "http2",
     "macos-system-configuration",
@@ -114,10 +122,7 @@ syntect = { version = "5.3.0", default-features = false, features = [
 ] }
 two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 tracing = "0.1.41"
-wasm-bindgen = "0.2.113"
 web-time = "1"
-# Use errno stub for WASM
-errno = { version = "0.3.14", default-features = false }
 
 [workspace.dependencies.windows]
 features = ["Wdk", "Wdk_System", "Wdk_System_SystemServices"]
@@ -157,18 +162,27 @@ split-debuginfo = "unpacked"
 # long unoptimized, so optimizing them only adds compile time.
 [profile.dev.package]
 resvg = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 smol = { opt-level = 3 }
 gpui = { opt-level = 3 }
+gpui-fast = { opt-level = 3 }
+gpui-fast-platform = { opt-level = 3 }
 gpui_platform = { opt-level = 3 }
-gpui_macros = { opt-level = 3 }
+# Screenshots and driver recordings swap every read-back pixel from BGRA.
+gpui_platform_apple = { opt-level = 3 }
+gpui-fast-apple = { opt-level = 3 }
+gpui_renderer_wgpu = { opt-level = 3 }
+gpui-fast-wgpu = { opt-level = 3 }
+# PNG encoding of screenshots filters and compresses every pixel.
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
 tree-sitter = { opt-level = 3 }
-gpui-pre-sum-tree = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
 ropey = { opt-level = 3 }
 lsp-types = { opt-level = 3 }
-reqwest_client = { opt-level = 3 }
 markdown = { opt-level = 3 }
 xml5ever = { opt-level = 3 }
 # `quickjs-jit` is a facade that re-exports `quickjs-jit-core`, so naming it alone
