@@ -74,6 +74,7 @@ mod scrollable_mask;
 mod scrollbar;
 mod select;
 mod selectable_text;
+pub mod selection;
 mod sheet;
 pub mod slider;
 mod state_style;
@@ -173,7 +174,7 @@ pub use otp_input::{OtpEvent, OtpInput, OtpState};
 pub use pagination::{Pagination, PaginationItem, PaginationState};
 pub use plot::PlotMotion;
 pub use popover::{Popover, PopoverState};
-pub use popup::{POPUP_PRIORITY, Popup, logical_anchor};
+pub use popup::{POPUP_PRIORITY, Popup, TOP_PRIORITY, layer_priority, logical_anchor};
 pub use positioner::{Align, Positioner, ResolvedPosition};
 pub use progress::{Progress, ProgressIndicator, ProgressTrack};
 pub use radio::{Radio, RadioStyles};
@@ -199,6 +200,9 @@ pub use scrollbar::{
 };
 pub use select::Select;
 pub use selectable_text::SelectableText;
+pub use selection::{SelectionChange, SelectionEvents, SelectionKey};
+#[doc(hidden)]
+pub use selection::{SelectionModel, SelectionSource};
 pub use sheet::Sheet;
 pub use slider::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 pub use state_style::StateStyle;

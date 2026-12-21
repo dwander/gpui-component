@@ -179,7 +179,11 @@ pub(crate) fn init(cx: &mut App) {
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-backspace", Backspace, Some(CONTEXT)),
         KeyBinding::new("delete", Delete, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
         KeyBinding::new("shift-delete", Delete, Some(CONTEXT)),
+        // Windows/Linux convention: Shift+Delete cuts the selection.
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("shift-delete", Cut, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-backspace", DeleteToBeginningOfLine, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -310,6 +314,11 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
+        // Windows/Linux convention: Ctrl+Insert copies, Shift+Insert pastes.
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-insert", Copy, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("shift-insert", Paste, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-a", MoveHome, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -867,6 +876,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// cache after width or font changes; consume that count on a subsequent
     /// render, or use [`Self::prewrap`] to prepare it before the first layout.
     ///
+    /// After a wrap width change, layout wraps the lines on screen at once and
+    /// the others over the next frames. Until a line is wrapped, its rows are
+    /// an estimate, so the counts can change on the frames that follow, each
+    /// time with a new [`DisplayMap::version`]. An auto-grow input wraps every
+    /// line at once.
+    ///
     /// The map covers the whole buffer, including lines outside the viewport,
     /// and the state owns all updates. Use [`DisplayMap::version`] to
     /// invalidate cached mappings after edits, rewrapping, or folding changes.
@@ -1211,6 +1226,27 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn undo_group_interval(mut self, interval: Duration) -> Self {
         self.undo_manager.set_group_interval(interval);
         self
+    }
+
+    /// Start an undo group: edits made until the matching [`end_undo_group`], typing and
+    /// IME commits included, undo and redo as one step.
+    ///
+    /// A group can stay open across key events and cursor moves, which is what a modal
+    /// editing layer needs for an insert session. Calls nest and only the outermost pair
+    /// makes the step. Undo restores the selections from when the group opened and redo
+    /// those from when it closed. Undo and redo close an open group first, and a later
+    /// `end_undo_group` with nothing open does nothing.
+    ///
+    /// [`end_undo_group`]: Self::end_undo_group
+    pub fn begin_undo_group(&mut self) {
+        let selections = self.selections.iter().copied().collect();
+        self.undo_manager.begin_group(selections);
+    }
+
+    /// End the group started by the matching [`begin_undo_group`](Self::begin_undo_group).
+    pub fn end_undo_group(&mut self) {
+        let selections = self.selections.iter().copied().collect();
+        self.undo_manager.end_group(selections);
     }
 
     /// Set placeholder
@@ -3188,18 +3224,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    pub(super) fn wheel_pixels(
+        &self,
+        event: &ScrollEvent,
+        window_line_height: Pixels,
+    ) -> Point<Pixels> {
+        let line_height = self
+            .last_layout
+            .as_ref()
+            .map_or(window_line_height, |layout| layout.line_height);
+        crate::event::wheel_pixels(event.delta, line_height, self.input_bounds.size)
+    }
+
     pub(super) fn on_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let line_height = self
-            .last_layout
-            .as_ref()
-            .map(|layout| layout.line_height)
-            .unwrap_or(window.line_height());
-        let delta = event.delta.pixel_delta(line_height);
+        let delta = self.wheel_pixels(event, window.line_height());
         let now = cx.background_executor().now();
 
         // An event the text declines scrolls the areas around it instead.
@@ -4877,7 +4920,12 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
 
-        M::hide_context_menu(self, cx);
+        // The window also reports a blur when another application is activated.
+        // The input keeps the focus then, so a menu that was requested still
+        // opens, just as one that was already open stays.
+        if !self.focus_handle.is_focused(window) {
+            M::hide_context_menu(self, cx);
+        }
         self.undo_manager.break_transaction_coalescing();
 
         // NOTE: Do not cancel select, when blur.
@@ -5460,6 +5508,45 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// Apply an accepted completion and the edits that come with it, such as an
+    /// import at the top of the file, as one undo step.
+    ///
+    /// `additional` must not overlap `range`. Text it inserts right at the start
+    /// of `range` goes before the completed word. The cursor ends after the word.
+    pub(crate) fn replace_completion(
+        &mut self,
+        range: Range<usize>,
+        new_text: String,
+        additional: Vec<(Range<usize>, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_editable() {
+            return;
+        }
+        self.selections.remove_all_but_active();
+        let selection_before = *self.active_selection();
+        let mut cursor = range.start + new_text.len();
+        let mut edits = vec![(range.clone(), new_text)];
+        // The batch applies the first of several edits at one offset first, which
+        // leaves it after the others. The protocol wants them in the given order.
+        for (additional, text) in additional.into_iter().rev() {
+            if additional.start <= range.start {
+                cursor = cursor + text.len() - additional.len();
+            }
+            edits.push((additional, text));
+        }
+        self.replace_text_in_ranges(&edits, window, cx);
+
+        self.selections.remove_all_but_active();
+        self.set_cursor_to(cursor);
+        self.update_preferred_column();
+        self.undo_manager.record_selections(
+            vec![selection_before],
+            self.selections.iter().copied().collect(),
+        );
+    }
+
     /// Replacing the whole text can change how many digits the line-number gutter shows, and so
     /// the wrap width the next layout picks. Adopting that width before the new text is wrapped
     /// saves wrapping all of it again at that layout.
@@ -5640,7 +5727,11 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
 
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let had_marked_range = self.ime_marked_range.take().is_some();
-        self.undo_manager.commit_transaction();
+        // Only a composition has a transaction to close. Platforms also send this
+        // without one, and committing then would close a group the host opened.
+        if had_marked_range {
+            self.undo_manager.commit_transaction();
+        }
         // Unmarking keeps the preedit as committed text, which marked edits
         // never reported. Android keyboards compose every word and often end
         // with only this call (hiding the keyboard, moving the caret).
@@ -6219,6 +6310,28 @@ impl<M: InputModeKind> InputBaseState<M> {
             self._pending_update = false;
         }
 
+        // A single-line editor inside a select root is that root's control:
+        // it takes the combo box role, expanded state and activation. An
+        // editor with a list of its own already is a combo box and keeps it.
+        let trigger = crate::select::editable_trigger()
+            .filter(|trigger| {
+                !trigger.disabled()
+                    && self.is_editable()
+                    && self.accessibility.as_ref().is_some_and(|accessibility| {
+                        accessibility.expanded.is_none()
+                            && accessibility.role != Some(gpui::Role::MultilineTextInput)
+                    })
+            })
+            .filter(|trigger| trigger.claim());
+        let has_label = self
+            .accessibility
+            .as_ref()
+            .is_some_and(|accessibility| accessibility.label.is_some());
+        let has_accessibility_id = self
+            .accessibility
+            .as_ref()
+            .is_some_and(|accessibility| accessibility.accessibility_id.is_some());
+
         let element = div()
             .id(EDITOR_ELEMENT_ID)
             .key_context(CONTEXT)
@@ -6258,6 +6371,49 @@ impl<M: InputModeKind> InputBaseState<M> {
                             }
                         })
                     })
+            })
+            .when_some(trigger, |this, trigger| {
+                let open = trigger.open();
+                // Windows offers ExpandCollapse instead of Invoke for a combo
+                // box; only the action that changes the state activates it.
+                let (change, unchanged) = if open {
+                    (
+                        gpui::AccessibleAction::Collapse,
+                        gpui::AccessibleAction::Expand,
+                    )
+                } else {
+                    (
+                        gpui::AccessibleAction::Expand,
+                        gpui::AccessibleAction::Collapse,
+                    )
+                };
+                this.role(gpui::Role::EditableComboBox)
+                    .aria_expanded(open)
+                    .when(!has_label, |this| {
+                        this.when_some(trigger.label().cloned(), |this, label| {
+                            this.aria_label(label)
+                        })
+                    })
+                    .when(!has_accessibility_id, |this| {
+                        this.when_some(trigger.accessibility_id().cloned(), |this, id| {
+                            this.accessibility_id(id)
+                        })
+                    })
+                    .on_a11y_action(gpui::AccessibleAction::Click, {
+                        let trigger = trigger.clone();
+                        move |_, window, cx| trigger.activate(window, cx)
+                    })
+                    .on_a11y_action(change, {
+                        let mut pending = Some(trigger);
+                        move |_, window, cx| {
+                            // Coalesce duplicate requests until the next frame.
+                            if let Some(trigger) = pending.take() {
+                                trigger.activate(window, cx);
+                                window.refresh();
+                            }
+                        }
+                    })
+                    .on_a11y_action(unchanged, |_, _, _| {})
             })
             .when(self.is_editable(), |this| {
                 this.on_action(window.listener_for(&entity, InputBaseState::backspace))
@@ -9463,6 +9619,196 @@ mod tests {
         });
     }
 
+    /// Replaces "hello" with nothing and types "XY" in its place, the way a modal
+    /// editing layer does for a change command followed by an insert session.
+    fn change_word_and_type(
+        state: &mut InputBaseState<InputMode>,
+        window: &mut Window,
+        cx: &mut Context<InputBaseState<InputMode>>,
+    ) {
+        state.set_value("hello world", window, cx);
+        state.set_selected_range(0..5, cx);
+        state.replace_text_in_range(None, "", window, cx);
+        state.replace_text_in_range(None, "X", window, cx);
+        state.replace_text_in_range(None, "Y", window, cx);
+    }
+
+    #[gpui::test]
+    fn test_undo_without_a_group_keeps_a_replace_and_the_typing_apart(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                change_word_and_type(state, window, cx);
+                assert_eq!(state.value(), "XY world");
+
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), " world");
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "hello world");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_undo_group_makes_a_replace_and_typing_one_step(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value("hello world", window, cx);
+                state.set_selected_range(0..5, cx);
+                state.begin_undo_group();
+                state.replace_text_in_range(None, "", window, cx);
+                state.replace_text_in_range(None, "X", window, cx);
+                state.replace_text_in_range(None, "Y", window, cx);
+                state.end_undo_group();
+                assert_eq!(state.value(), "XY world");
+
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "hello world");
+                assert_eq!(state.selected_range(), 0..5);
+
+                state.redo(&Redo, window, cx);
+                assert_eq!(state.value(), "XY world");
+                assert_eq!(state.selected_range(), 2..2);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_undo_group_survives_cursor_moves(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.set_selected_range(2..2, cx);
+                state.begin_undo_group();
+                state.replace_text_in_range(None, "1", window, cx);
+                state.left(&MoveLeft, window, cx);
+                state.replace_text_in_range(None, "2", window, cx);
+                state.end_undo_group();
+                assert_eq!(state.value(), "ab21");
+
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "ab");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_undo_group_holds_ime_composition(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.begin_undo_group();
+                state.replace_text_in_range(None, "a ", window, cx);
+                state.replace_and_mark_text_in_range(None, "n", None, window, cx);
+                state.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+                state.replace_and_mark_text_in_range(None, "你", None, window, cx);
+                state.unmark_text(window, cx);
+                state.replace_text_in_range(None, " b", window, cx);
+                state.end_undo_group();
+                assert_eq!(state.value(), "a 你 b");
+
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_undo_group_survives_an_unmark_without_a_composition(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.begin_undo_group();
+                state.replace_text_in_range(None, "a", window, cx);
+                // platforms send this on focus changes and input source switches
+                state.unmark_text(window, cx);
+                state.replace_text_in_range(None, "b", window, cx);
+                state.end_undo_group();
+                assert_eq!(state.value(), "ab");
+
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_undo_groups_nest_and_only_the_outermost_makes_the_step(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.begin_undo_group();
+                state.begin_undo_group();
+                state.insert("one", window, cx);
+                state.end_undo_group();
+                state.insert(" two", window, cx);
+                state.end_undo_group();
+                assert_eq!(state.value(), "one two");
+
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_undo_closes_an_open_group_and_a_late_end_does_nothing(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.begin_undo_group();
+                state.insert("a", window, cx);
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "");
+
+                state.end_undo_group();
+                state.insert("b", window, cx);
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "");
+                assert!(!state.undo_manager.has_open_transaction());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_an_empty_undo_group_leaves_no_step(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|_window, cx| {
+            input.update(cx, |state, _cx| {
+                state.begin_undo_group();
+                state.end_undo_group();
+
+                assert!(!state.undo_manager.has_undos());
+            });
+        });
+    }
+
     #[gpui::test]
     fn test_undo_manager_group_interval_splits_typing(cx: &mut TestAppContext) {
         let input_view = InputView::build(cx, |state| state.undo_group_interval(Duration::ZERO));
@@ -12613,6 +12959,80 @@ mod tests {
         crate::input::lsp::set_test_current_modifiers(None);
     }
 
+    /// An open menu stays open while another application is active, so an
+    /// answer still on its way opens the menu as well. Moving the focus to
+    /// another element of the window discards it.
+    #[gpui::test]
+    fn test_pending_completion_survives_only_a_window_deactivation(cx: &mut TestAppContext) {
+        use futures::channel::oneshot;
+        use lsp_types::{CompletionItem, CompletionResponse};
+        use std::cell::RefCell;
+
+        #[derive(Default)]
+        struct Slow(RefCell<Option<oneshot::Sender<CompletionResponse>>>);
+
+        impl crate::input::CompletionProvider for Slow {
+            fn is_completion_trigger(&self, _: usize, _: &str, _: &mut gpui::App) -> bool {
+                true
+            }
+
+            fn completions(
+                &self,
+                _: &Rope,
+                _: usize,
+                _: lsp_types::CompletionContext,
+                _: &mut Window,
+                cx: &mut gpui::App,
+            ) -> gpui::Task<anyhow::Result<CompletionResponse>> {
+                let (sender, answer) = oneshot::channel();
+                self.0.replace(Some(sender));
+                cx.spawn(async move |_| Ok(answer.await?))
+            }
+        }
+
+        cx.update(crate::init);
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let provider = Rc::new(Slow::default());
+        cx.update(|window, cx| {
+            window.activate_window();
+            view.input.update(cx, |state, cx| {
+                state.extras.lsp.completion_provider = Some(provider.clone());
+                state.focus(window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let mut answer_after = |leave: fn(&mut VisualTestContext)| {
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.replace_text_in_range(None, "a", window, cx);
+                });
+            });
+            cx.run_until_parked();
+            leave(&mut cx);
+            cx.run_until_parked();
+            let answer = CompletionResponse::Array(vec![CompletionItem::default()]);
+            let delivered = provider.0.take().unwrap().send(answer).is_ok();
+            cx.run_until_parked();
+            let open = view
+                .input
+                .read_with(&cx, |state, _| state.completion_menu_state().open);
+            (delivered, open)
+        };
+        assert_eq!(answer_after(|cx| cx.deactivate_window()), (true, true));
+        assert_eq!(
+            answer_after(|cx| cx.update(|window, _| {
+                window.activate_window();
+            })),
+            (true, true)
+        );
+        assert_eq!(
+            answer_after(|cx| cx.update(|window, cx| window.blur(cx))),
+            (false, false)
+        );
+    }
+
     #[gpui::test]
     fn test_alt_drag_selects_a_block_and_replaces_each_row(cx: &mut TestAppContext) {
         cx.update(crate::init);
@@ -12845,6 +13265,72 @@ mod tests {
                 assert!(state.blink_cursor.read(cx).visible());
             });
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[gpui::test]
+    fn test_insert_shortcuts_copy_and_paste(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        setup_cursors(&mut cx, &view.input, "a|bc");
+
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.focus(window, cx);
+            });
+        });
+
+        // Shift+Insert pastes the clipboard content at the cursor.
+        cx.write_to_clipboard(ClipboardItem::new_string("P".to_string()));
+        cx.simulate_keystrokes("shift-insert");
+        cx.run_until_parked();
+        view.input.read_with(&cx, |state, _| {
+            assert_eq!(state.value(), "aPbc");
+        });
+
+        // Ctrl+Insert copies the active selection to the clipboard.
+        cx.update(|_window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.set_selected_range(1..3, cx);
+            });
+        });
+        cx.simulate_keystrokes("ctrl-insert");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Pb".to_string())
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[gpui::test]
+    fn test_shift_delete_cuts_selection(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        setup_cursors(&mut cx, &view.input, "a|bc");
+
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.focus(window, cx);
+            });
+        });
+
+        // Shift+Delete moves the selected text to the clipboard instead of
+        // silently deleting it.
+        cx.update(|_window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.set_selected_range(1..3, cx);
+            });
+        });
+        cx.simulate_keystrokes("shift-delete");
+        cx.run_until_parked();
+        view.input.read_with(&cx, |state, _| {
+            assert_eq!(state.value(), "a");
+        });
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("bc".to_string())
+        );
     }
 
     #[gpui::test]

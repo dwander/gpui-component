@@ -1817,6 +1817,142 @@ mod tests {
             .to_string()
     }
 
+    /// The rows of `markdown` laid out 160px wide, top to bottom, one region
+    /// per row, and the window to click them in.
+    fn rows_of<'a>(
+        markdown: &'static str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<InlinePluginTestRoot>,
+        &'a mut VisualTestContext,
+        Vec<Bounds<Pixels>>,
+    ) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|_, cx| InlinePluginTestRoot {
+            text_view: cx.new(|cx| TextViewState::markdown(markdown, cx)),
+            width: px(160.),
+            font_size: px(16.),
+            source_format: false,
+            prepared_size: None,
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut rows: Vec<Bounds<Pixels>> = Vec::new();
+        for region in root.read_with(cx, |root, cx| {
+            root.text_view.read(cx).selection_adapter.text_bounds()
+        }) {
+            if rows
+                .iter()
+                .all(|row| (row.top() - region.top()).abs() > px(4.))
+            {
+                rows.push(region);
+            }
+        }
+        rows.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        (root, cx, rows)
+    }
+
+    /// Clicks `times` in a row at `position`, as a reader's multi-click
+    /// arrives (click counts 1, 2, 3...), and returns what is selected.
+    fn click_times(
+        times: usize,
+        root: &Entity<InlinePluginTestRoot>,
+        position: gpui::Point<Pixels>,
+        cx: &mut VisualTestContext,
+    ) -> String {
+        for click_count in 1..=times {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        root.read_with(cx, |root, cx| root.text_view.read(cx).selected_text())
+            .trim()
+            .to_string()
+    }
+
+    const HARD_BREAKS: &str = "Short first line\\\nA second line that keeps going until it wraps onto rows.\\\nLast line.";
+
+    /// Three clicks in a paragraph with hard line breaks select the line
+    /// under the pointer, between its breaks and across the rows it wraps
+    /// to, not the paragraph, as a browser and a platform text view do.
+    #[gpui::test]
+    fn triple_click_selects_the_line_between_hard_breaks(cx: &mut TestAppContext) {
+        let (root, cx, rows) = rows_of(HARD_BREAKS, cx);
+        assert!(rows.len() >= 4, "the second line wraps: {rows:?}");
+        let second_line = "A second line that keeps going until it wraps onto rows.";
+        // Its first row, and a later row it wraps onto.
+        assert_eq!(click_times(3, &root, rows[1].center(), cx), second_line);
+        assert_eq!(click_times(3, &root, rows[2].center(), cx), second_line);
+        // A fourth click keeps the line.
+        assert_eq!(click_times(4, &root, rows[2].center(), cx), second_line);
+        assert_eq!(
+            click_times(3, &root, rows[0].center(), cx),
+            "Short first line"
+        );
+        let last = *rows.last().unwrap();
+        assert_eq!(click_times(3, &root, last.center(), cx), "Last line.");
+        // Past a line's end, beside it: that line.
+        let beside = point(last.right() + px(24.), last.center().y);
+        assert_eq!(click_times(3, &root, beside, cx), "Last line.");
+    }
+
+    /// A drag after three clicks extends the selection by whole lines.
+    #[gpui::test]
+    fn a_drag_after_three_clicks_extends_by_lines(cx: &mut TestAppContext) {
+        let (root, cx, rows) = rows_of(HARD_BREAKS, cx);
+        let first = rows[0].center();
+        for click_count in 1..=2 {
+            cx.simulate_event(MouseDownEvent {
+                position: first,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: first,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+        }
+        cx.simulate_event(MouseDownEvent {
+            position: first,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 3,
+            first_mouse: false,
+        });
+        // Into the middle of the second line's first row.
+        let into_second = point(rows[1].left() + px(20.), rows[1].center().y);
+        cx.simulate_mouse_move(into_second, MouseButton::Left, Modifiers::default());
+        cx.simulate_event(MouseUpEvent {
+            position: into_second,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 3,
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let selected = root.read_with(cx, |root, cx| root.text_view.read(cx).selected_text());
+        assert_eq!(
+            selected.trim(),
+            "Short first line\nA second line that keeps going until it wraps onto rows."
+        );
+    }
+
     #[gpui::test]
     fn triple_click_selects_a_wrapped_paragraph_with_inline_code(cx: &mut TestAppContext) {
         assert_eq!(
@@ -3061,6 +3197,130 @@ mod tests {
             wheel_at(cx, CODE_HEIGHT * 2.5);
             draw(cx);
             assert_ne!(edges(cx).1, paragraph_top, "actions: {actions}");
+        }
+    }
+
+    struct SidewaysCodeRoot {
+        text_view: Entity<TextViewState>,
+        actions: bool,
+    }
+
+    impl Render for SidewaysCodeRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            // Long lines stay whole and scroll instead of wrapping.
+            let mut code_block = StyleRefinement::default()
+                .px(px(16.))
+                .border_1()
+                .whitespace_nowrap();
+            code_block.overflow.x = Some(Overflow::Scroll);
+
+            div().w(px(320.)).h(px(200.)).child(
+                TextView::new(&self.text_view)
+                    .style(TextViewStyle::default().with_code_block(code_block))
+                    .when(self.actions, |this| {
+                        this.code_block_actions(|_, _, _| {
+                            div().debug_selector(|| "code-action".into()).child("Copy")
+                        })
+                    })
+                    .scrollable(true),
+            )
+        }
+    }
+
+    /// A window with a code block of `code`, its `overflow.x` set to scroll,
+    /// first in a scrolling view with paragraphs below it.
+    fn sideways_code_block<'a>(
+        cx: &'a mut TestAppContext,
+        code: &str,
+        actions: bool,
+    ) -> (Entity<SidewaysCodeRoot>, &'a mut VisualTestContext) {
+        cx.update(crate::init);
+        let tail = "Paragraph after the code.\n\n".repeat(20);
+        let markdown = format!("```\n{code}\n```\n\n{tail}");
+        let (root, cx) = cx.add_window_view(|_, cx| SidewaysCodeRoot {
+            text_view: cx.new(|cx| TextViewState::markdown(&markdown, cx)),
+            actions,
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (root, cx)
+    }
+
+    /// Where the code's first character is painted, clipped or not.
+    fn first_char(
+        root: &Entity<SidewaysCodeRoot>,
+        cx: &mut VisualTestContext,
+    ) -> gpui::Point<Pixels> {
+        root.read_with(cx, |root, cx| {
+            root.text_view
+                .read(cx)
+                .selection_adapter
+                .first_text_position(0)
+        })
+    }
+
+    fn wheel_over_code(cx: &mut VisualTestContext, delta: gpui::Point<Pixels>) {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(40.), px(20.)),
+            delta: gpui::ScrollDelta::Pixels(delta),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn short_code_block_does_not_scroll_sideways(cx: &mut TestAppContext) {
+        // The actions sit in the block's padding; they must not count as
+        // content wider than the code.
+        for actions in [false, true] {
+            let (root, cx) = sideways_code_block(cx, "let x = 1;", actions);
+            let line = first_char(&root, cx);
+
+            wheel_over_code(cx, point(px(-40.), px(0.)));
+            assert_eq!(first_char(&root, cx).x, line.x, "actions: {actions}");
+        }
+    }
+
+    #[gpui::test]
+    fn vertical_wheel_over_a_code_block_scrolls_the_view(cx: &mut TestAppContext) {
+        let long = "x".repeat(200);
+        for (code, actions) in [
+            ("let x = 1;", false),
+            ("let x = 1;", true),
+            (long.as_str(), false),
+            (long.as_str(), true),
+        ] {
+            let (root, cx) = sideways_code_block(cx, code, actions);
+            let line = first_char(&root, cx);
+            let action = cx.debug_bounds("code-action");
+
+            // The view scrolls; the code doesn't move sideways.
+            wheel_over_code(cx, point(px(0.), px(-10.)));
+            let moved = first_char(&root, cx);
+            assert_eq!(moved.x, line.x, "{code:.10} actions: {actions}");
+            assert_eq!(moved.y, line.y - px(10.), "{code:.10} actions: {actions}");
+            assert_eq!(
+                cx.debug_bounds("code-action").map(|b| b.left()),
+                action.map(|b| b.left()),
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn horizontal_wheel_scrolls_a_wide_code_block(cx: &mut TestAppContext) {
+        for actions in [false, true] {
+            let (root, cx) = sideways_code_block(cx, &"x".repeat(200), actions);
+            let line = first_char(&root, cx);
+            let action = cx.debug_bounds("code-action");
+
+            wheel_over_code(cx, point(px(-40.), px(0.)));
+            let moved = first_char(&root, cx);
+            assert_eq!(moved.x, line.x - px(40.), "actions: {actions}");
+            assert_eq!(moved.y, line.y, "actions: {actions}");
+            // The actions hold their corner while the code moves.
+            assert_eq!(cx.debug_bounds("code-action"), action);
         }
     }
 
@@ -4758,6 +5018,135 @@ mod tests {
     }
 
     #[gpui::test]
+    fn links_are_tab_stops_activated_by_enter(cx: &mut TestAppContext) {
+        use std::sync::{Arc, Mutex};
+
+        struct LinkRoot {
+            text_view: Entity<TextViewState>,
+            clicks: Arc<Mutex<Vec<(SharedString, bool)>>>,
+        }
+
+        impl Render for LinkRoot {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div()
+                    .w(px(400.))
+                    .child(
+                        TextView::new(&self.text_view).on_link_click(move |url, event, _, _| {
+                            clicks
+                                .lock()
+                                .unwrap()
+                                .push((url.clone(), event.is_keyboard()));
+                        }),
+                    )
+            }
+        }
+
+        fn press_enter(cx: &mut VisualTestContext) {
+            let keystroke = cx.update(|_, cx| {
+                gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+            });
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        }
+
+        cx.update(crate::init);
+        let clicks = Arc::new(Mutex::new(Vec::new()));
+        let captured = clicks.clone();
+        let (root, cx) = cx.add_window_view(move |_, cx| LinkRoot {
+            text_view: cx.new(|cx| {
+                TextViewState::markdown(
+                    "See [first](https://a.example) and [second](https://b.example).\n\nThen [third](https://c.example).",
+                    cx,
+                )
+            }),
+            clicks,
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+
+        for expected in [
+            "https://a.example",
+            "https://b.example",
+            "https://c.example",
+        ] {
+            cx.update(|window, cx| window.focus_next(cx));
+            cx.run_until_parked();
+            press_enter(cx);
+            cx.run_until_parked();
+            assert_eq!(
+                captured.lock().unwrap().pop(),
+                Some((SharedString::from(expected), true))
+            );
+        }
+
+        // Shift-Tab walks back in reading order.
+        cx.update(|window, cx| window.focus_prev(cx));
+        cx.run_until_parked();
+        press_enter(cx);
+        assert_eq!(
+            captured.lock().unwrap().pop(),
+            Some((SharedString::from("https://b.example"), true))
+        );
+        // A mouse click on a link still opens it once.
+        captured.lock().unwrap().clear();
+        cx.simulate_click(point(px(40.), px(10.)), Modifiers::default());
+        assert_eq!(
+            captured.lock().unwrap().as_slice(),
+            &[(SharedString::from("https://a.example"), false)]
+        );
+        // The press keeps focus on the text, for selection and copy.
+        cx.update(|window, cx| {
+            let text_view = root.read(cx).text_view.read(cx).focus_handle.clone();
+            assert!(text_view.is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn link_starting_a_wrapped_row_is_a_tab_stop(cx: &mut TestAppContext) {
+        struct Root(Entity<TextViewState>, Pixels);
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(self.1).child(TextView::new(&self.0))
+            }
+        }
+
+        cx.update(crate::init);
+        // One of these widths wraps the text right before a link.
+        for width in (30..160).step_by(3) {
+            let (_, cx) = cx.add_window_view(move |_, cx| {
+                Root(
+                    cx.new(|cx| {
+                        TextViewState::markdown(
+                            "aa bbb [one](https://a.example) cc [two](https://b.example) d [three](https://c.example)",
+                            cx,
+                        )
+                    }),
+                    px(width as f32),
+                )
+            });
+            let cx: &mut VisualTestContext = cx;
+            cx.run_until_parked();
+            let mut focused = Vec::new();
+            for _ in 0..3 {
+                cx.update(|window, cx| window.focus_next(cx));
+                focused.push(cx.update(|window, cx| window.focused(cx)));
+            }
+            focused.dedup();
+            assert_eq!(focused.len(), 3, "a link is missing at width {width}");
+            assert!(focused.iter().all(Option::is_some), "at width {width}");
+        }
+    }
+
+    #[gpui::test]
     fn link_handler_receives_button_and_modifiers(cx: &mut TestAppContext) {
         use std::sync::{Arc, Mutex};
 
@@ -5516,13 +5905,13 @@ mod tests {
             assert_eq!(selected(&state, cx), "first one\nsecond one");
         }
 
-        /// A hard break adds a line to a paragraph without ending that paragraph.
+        /// A hard break starts a line: three clicks select the line, and a
+        /// drag or Shift+click after them extends by lines, across a
+        /// paragraph's hard breaks as across its ends.
         #[gpui::test]
-        fn triple_click_drag_and_shift_click_keep_hard_break_paragraphs_whole(
+        fn triple_click_drag_and_shift_click_extend_by_lines_across_hard_breaks(
             cx: &mut TestAppContext,
         ) {
-            let first = "first top\nfirst bottom";
-            let last = "last top\nlast bottom";
             let (state, cx) = setup(
                 "first top  \nfirst bottom\n\nmiddle\n\nlast top  \nlast bottom",
                 cx,
@@ -5530,20 +5919,92 @@ mod tests {
 
             press(position(&state, "middle", 2, cx), 3, false, cx);
             assert_eq!(selected(&state, cx), "middle");
-            let after = position(&state, last, 2, cx);
+            let after = position(&state, "last top\nlast bottom", 2, cx);
             drag(after, cx);
-            assert_eq!(selected(&state, cx), format!("middle\n{last}"));
-            let before = position(&state, first, "first top\n".len() + 2, cx);
+            assert_eq!(selected(&state, cx), "middle\nlast top");
+            let before = position(
+                &state,
+                "first top\nfirst bottom",
+                "first top\n".len() + 2,
+                cx,
+            );
             drag(before, cx);
-            assert_eq!(selected(&state, cx), format!("{first}\nmiddle"));
+            assert_eq!(selected(&state, cx), "first bottom\nmiddle");
             release(before, 3, cx);
 
             press(after, 1, true, cx);
             release(after, 1, cx);
-            assert_eq!(selected(&state, cx), format!("middle\n{last}"));
+            assert_eq!(selected(&state, cx), "middle\nlast top");
             press(before, 1, true, cx);
             release(before, 1, cx);
-            assert_eq!(selected(&state, cx), format!("{first}\nmiddle"));
+            assert_eq!(selected(&state, cx), "first bottom\nmiddle");
+        }
+
+        /// Clicks once, twice and a third time at `position`, as a reader's
+        /// triple click arrives, holding the third press.
+        fn triple_press(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+            for click_count in 1..=2 {
+                press(position, click_count, false, cx);
+                release(position, click_count, cx);
+            }
+            press(position, 3, false, cx);
+        }
+
+        const FLOW_WITH_HARD_BREAKS: &str = "first `code` line  \nsecond **bold** and [link](https://example.com) words that keep going until the line wraps  \nthird line";
+        const FLOW_FIRST: &str = "first code line";
+        const FLOW_SECOND: &str = "second bold and link words that keep going until the line wraps";
+
+        /// Inline code lays a paragraph with hard breaks out in pieces, and
+        /// a long line wraps into more. A triple click on any piece selects
+        /// the line it is on, across the other pieces and every row the line
+        /// wraps to, and not the paragraph. Emphasis and a link are part of
+        /// the line too.
+        #[gpui::test]
+        fn triple_click_in_inline_code_and_hard_breaks_selects_the_line(cx: &mut TestAppContext) {
+            let (state, cx) = setup(FLOW_WITH_HARD_BREAKS, cx);
+            let second_first_row = "second bold and link words that keep ";
+            for (piece, index, line) in [
+                ("code", 1, FLOW_FIRST),
+                ("first ", 1, FLOW_FIRST),
+                (" line", 2, FLOW_FIRST),
+                // On "bold", on "link", and on the row the line wraps to.
+                (second_first_row, "second b".len(), FLOW_SECOND),
+                (second_first_row, "second bold and l".len(), FLOW_SECOND),
+                ("going until the line wraps", 1, FLOW_SECOND),
+                ("third line", 1, "third line"),
+            ] {
+                let at = position(&state, piece, index, cx);
+                triple_press(at, cx);
+                release(at, 3, cx);
+                assert_eq!(
+                    selected(&state, cx),
+                    line,
+                    "a triple click on {piece:?} at {index}"
+                );
+            }
+        }
+
+        /// A drag after a triple click in inline code extends by lines,
+        /// across the pieces and rows of the line it reaches.
+        #[gpui::test]
+        fn triple_click_drag_in_inline_code_and_hard_breaks_extends_by_lines(
+            cx: &mut TestAppContext,
+        ) {
+            let (state, cx) = setup(FLOW_WITH_HARD_BREAKS, cx);
+            let both = format!("{FLOW_FIRST}\n{FLOW_SECOND}");
+            triple_press(position(&state, "code", 1, cx), cx);
+            assert_eq!(selected(&state, cx), FLOW_FIRST);
+            // Into the second line's first row, then the row it wraps to.
+            drag(
+                position(&state, "second bold and link words that keep ", 3, cx),
+                cx,
+            );
+            assert_eq!(selected(&state, cx), both);
+            let end = position(&state, "going until the line wraps", 3, cx);
+            drag(end, cx);
+            assert_eq!(selected(&state, cx), both);
+            release(end, 3, cx);
+            assert_eq!(selected(&state, cx), both);
         }
 
         /// Inline code lays a paragraph out in pieces; the drag snaps the same.

@@ -304,7 +304,9 @@ impl WindowState {
             _ => (None, None, None, None),
         };
 
-        const NOTIFICATION_PRIORITY: usize = gpui_base::POPUP_PRIORITY - 1;
+        // Defer the whole notification stack after every dialog and its
+        // popups, including embedded Base forms.
+        let priority = gpui_base::TOP_PRIORITY;
         // Keep toasts out from under the system bars and the on-screen keyboard.
         let safe_insets = window_border::window_safe_insets(window);
 
@@ -330,7 +332,7 @@ impl WindowState {
         // whole root with it (`[fast-why] Root <- splice: deferred draw outside the gaps`).
         let showing = notification.read(cx).notifications.iter().next().is_some();
         Some(if showing {
-            deferred(layer).with_priority(NOTIFICATION_PRIORITY).into_any_element()
+            deferred(layer).with_priority(priority).into_any_element()
         } else {
             layer.into_any_element()
         })
@@ -1272,7 +1274,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_deep_stack_preserves_paint_order_below_notifications_and_popups(cx: &mut TestAppContext) {
+    fn a_deep_stack_preserves_paint_order_below_popups_and_notifications(cx: &mut TestAppContext) {
         let cx = after_closed_dialogs(cx, 0);
         let order = PaintOrder::default();
         cx.update(|window, cx| {
@@ -1285,7 +1287,7 @@ mod tests {
         open_select_dialog(cx, &order);
         order.notify(cx);
         settle(cx);
-        assert_eq!(order.draw(cx), ["lower", "dialog", "notification", "popup"]);
+        assert_eq!(order.draw(cx), ["lower", "dialog", "popup", "notification"]);
     }
 
     #[derive(IntoElement)]

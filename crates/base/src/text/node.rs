@@ -27,7 +27,7 @@ use crate::{
             foreground_highlights, point_in_text_selection, text_runs, text_size_ranges,
         },
         inline_flow::{InlineFlow, InlineFlowItem, slice_ranges},
-        range_highlight::{RangeHighlightFrame, RevealAt, RevealRequest},
+        range_highlight::{RangeHighlightFrame, RangePaint, RevealAt, RevealRequest},
         stream_fade::{StreamFadeFrame, TextLeafKey},
     },
     theme::ActiveTheme as _,
@@ -1181,7 +1181,8 @@ fn set_leaf_key(state: &mut Arc<Mutex<InlineState>>, key: u64) {
         selection_rows: None,
         cleanup_senders: Vec::new(),
         hovered_link: None,
-        ..Default::default()
+        selection: None,
+        link_focus: Vec::new(),
     }));
 }
 
@@ -2355,6 +2356,7 @@ struct TableColumnWidths {
     rem_size: Pixels,
     mono_family: SharedString,
     inline_code: HighlightStyle,
+    strong: HighlightStyle,
     /// Maxima from ordinary text only. Custom cells may shrink after an update.
     widths: Vec<f32>,
     custom_cells: Vec<(usize, usize)>,
@@ -2886,6 +2888,31 @@ impl CodeBlock {
                     .child(lang)
             });
 
+        let scroll_x = matches!(style.code_block().overflow.x, Some(Overflow::Scroll));
+        let scroll_y = matches!(style.code_block().overflow.y, Some(Overflow::Scroll));
+        let code = Inline::new(
+            self.state.clone(),
+            vec![],
+            fade_highlights(
+                node_cx
+                    .code_block_highlighter
+                    .as_ref()
+                    .map(|highlighter| self.highlighted_styles(highlighter))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(range, style)| (range, InlineHighlight::from(style)))
+                    .collect(),
+                node_cx.stream_fades(leaf_key),
+            ),
+            node_cx.link_click_handler.clone(),
+        )
+        .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
+        .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len()));
+        // In a block the code is only ever as wide as the block, so lines
+        // that don't wrap would paint past its edge with nothing to scroll.
+        // As the only item of a flex row, the code is at least as wide as its
+        // longest line and still fills the block.
+        let unwrapped = scroll_x && style.code_block().text.white_space == Some(WhiteSpace::Nowrap);
         let block = div()
             .w_full()
             .min_w_0()
@@ -2904,26 +2931,12 @@ impl CodeBlock {
             .line_height(relative(1.6))
             .relative()
             .refine_style(&style.code_block())
-            .child(
-                Inline::new(
-                    self.state.clone(),
-                    vec![],
-                    fade_highlights(
-                        node_cx
-                            .code_block_highlighter
-                            .as_ref()
-                            .map(|highlighter| self.highlighted_styles(highlighter))
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|(range, style)| (range, InlineHighlight::from(style)))
-                            .collect(),
-                        node_cx.stream_fades(leaf_key),
-                    ),
-                    node_cx.link_click_handler.clone(),
-                )
-                .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
-                .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len())),
-            );
+            .when(unwrapped, |this| this.flex())
+            .child(if unwrapped {
+                div().flex_grow_1().child(code).into_any_element()
+            } else {
+                code.into_any_element()
+            });
         let actions = node_cx.code_block_actions.clone().map(|actions| {
             div()
                 .id("actions")
@@ -2937,7 +2950,7 @@ impl CodeBlock {
         // The id scopes the caller's action ids per code block, so plain ids
         // like `"copy"` don't collide across blocks.
         let id = block_element_id("codeblock", self.span, options.ix);
-        let block = if matches!(style.code_block().overflow.y, Some(Overflow::Scroll)) {
+        let block = if scroll_x || scroll_y {
             let scroll_handle = window
                 .use_keyed_state(
                     block_element_id("codeblock-scroll", self.span, options.ix),
@@ -2947,24 +2960,45 @@ impl CodeBlock {
                 .read(cx)
                 .clone();
             // Scroll mode is opted in by setting `style.code_block`'s
-            // `overflow.y` to `Overflow::Scroll`.
-            // The mask consumes the wheel in the capture phase, so an ancestor
-            // `gpui::list` doesn't scroll on the same event. Mask, scrollbar
+            // `overflow.x` or `overflow.y` to `Overflow::Scroll`.
+            // The masks consume the wheel in the capture phase, so an ancestor
+            // `gpui::list` doesn't scroll on the same event. Masks, scrollbar
             // and actions are siblings of the scrolled block, so they stay
-            // pinned to the viewport instead of moving with the code.
+            // pinned to the viewport instead of moving with the code, and
+            // stay out of the content size: absolute children count toward
+            // it, and actions inset less than the padding would make every
+            // block scroll sideways by the difference.
+            //
+            // Sideways the block clips instead of scrolling: gpui turns a
+            // plain wheel's vertical lines into horizontal scrolling of an
+            // `overflow_x_scroll` element, taking the wheel from the view
+            // around it. The horizontal mask scrolls it on horizontal deltas
+            // only (shift and a wheel give those), as it does a table.
+            let block = block.id("scroll").track_scroll(&scroll_handle);
             div()
                 .id(id.clone())
                 .w_full()
                 .min_w_0()
                 .relative()
-                .child(block.id("scroll").track_scroll(&scroll_handle))
-                .child(ScrollableMask::new(Axis::Vertical, &scroll_handle).id(id))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(Scrollbar::vertical(&scroll_handle)),
-                )
+                .child(if scroll_x {
+                    block.overflow_x_hidden()
+                } else {
+                    block
+                })
+                .when(scroll_x, |this| {
+                    this.child(ScrollableMask::new(Axis::Horizontal, &scroll_handle).id(
+                        block_element_id("codeblock-scroll-x", self.span, options.ix),
+                    ))
+                })
+                .when(scroll_y, |this| {
+                    this.child(ScrollableMask::new(Axis::Vertical, &scroll_handle).id(id))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .child(Scrollbar::vertical(&scroll_handle)),
+                        )
+                })
                 .children(actions)
                 .children(lang_label)
                 .into_any_element()
@@ -3073,7 +3107,7 @@ impl NodeContext {
 
     /// The range highlight backgrounds of the text leaf `key`, in its
     /// rendered byte space.
-    fn range_backgrounds(&self, key: Option<TextLeafKey>) -> &[(Range<usize>, Hsla)] {
+    fn range_backgrounds(&self, key: Option<TextLeafKey>) -> &[(Range<usize>, RangePaint)] {
         match (&self.range_highlights, key) {
             (Some(frame), Some(key)) => frame.backgrounds(key),
             _ => &[],
@@ -3122,6 +3156,7 @@ pub(crate) fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -
     let mut highlight = HighlightStyle::default();
     if mark.bold {
         highlight.font_weight = Some(FontWeight::BOLD);
+        highlight = highlight.highlight(node_cx.style.strong_highlight());
     }
     if mark.italic {
         highlight.font_style = Some(FontStyle::Italic);
@@ -3331,7 +3366,7 @@ impl Paragraph {
         &self,
         leaf_key: Option<TextLeafKey>,
         fades: &[(Range<usize>, f32)],
-        backgrounds: &[(Range<usize>, Hsla)],
+        backgrounds: &[(Range<usize>, RangePaint)],
         node_cx: &NodeContext,
         cx: &mut App,
     ) -> Vec<InlineFlowItem> {
@@ -3624,11 +3659,11 @@ fn slice_fades(
 /// The range highlight backgrounds overlapping `start..end`, rebased to
 /// start at `start`.
 fn slice_backgrounds(
-    backgrounds: &[(Range<usize>, Hsla)],
+    backgrounds: &[(Range<usize>, RangePaint)],
     start: usize,
     end: usize,
-) -> Vec<(Range<usize>, Hsla)> {
-    slice_ranges(backgrounds, start, end, |range, color| (range, *color))
+) -> Vec<(Range<usize>, RangePaint)> {
+    slice_ranges(backgrounds, start, end, |range, paint| (range, *paint))
 }
 
 /// A table column's cell widths for layout, excluding the divider after it.
@@ -3670,6 +3705,7 @@ fn measure_table_columns(
     let rem_size = window.rem_size();
     let mono_family = cx.theme().tokens.typography.mono;
     let inline_code = node_cx.style.inline_code_highlight();
+    let strong = node_cx.style.strong_highlight();
     let cached = table.column_widths_cache.0.lock().ok().and_then(|cache| {
         cache
             .as_ref()
@@ -3679,6 +3715,7 @@ fn measure_table_columns(
                     && cached.rem_size == rem_size
                     && cached.mono_family == mono_family
                     && cached.inline_code == inline_code
+                    && cached.strong == strong
                     && cached.text_system == text_system_id(window)
             })
             .cloned()
@@ -3692,6 +3729,7 @@ fn measure_table_columns(
             rem_size,
             mono_family,
             inline_code,
+            strong,
             widths,
             custom_cells,
         });
@@ -4908,6 +4946,45 @@ impl BlockNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strong_highlight_follows_the_style() {
+        let mut app = gpui::TestApp::new();
+        let mut window = app.open_window(|_, _| gpui::Empty);
+        window.update(|_, _, cx| {
+            cx.set_global(crate::Theme::default());
+            let strong = gpui::red();
+            let link = LinkMark {
+                url: "https://example.com".into(),
+                ..Default::default()
+            };
+            let paragraph = Paragraph {
+                children: vec![InlineNode::new("ab").marks(vec![
+                    (0..1, TextMark::default().bold()),
+                    (1..2, TextMark::default().bold().link(link)),
+                ])],
+                ..Default::default()
+            };
+
+            let style = TextViewStyle::default().with_strong(HighlightStyle {
+                color: Some(strong),
+                ..Default::default()
+            });
+            let link_color = style.link();
+            let styled = NodeContext {
+                style: Arc::new(style),
+                ..Default::default()
+            };
+            let (_, highlights, _) = paragraph.plain_render(&styled, cx);
+            assert_eq!(highlights[0].1.style.color, Some(strong));
+            // Bold link keeps the link color.
+            assert_eq!(highlights[1].1.style.color, Some(link_color));
+
+            // Unset, strong text keeps the surrounding color.
+            let (_, highlights, _) = paragraph.plain_render(&NodeContext::default(), cx);
+            assert_eq!(highlights[0].1.style.color, None);
+        });
+    }
 
     #[test]
     fn paragraph_highlights_preserve_overlaps_and_utf8_boundaries() {
