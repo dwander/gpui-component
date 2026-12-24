@@ -1094,7 +1094,30 @@ enum ButtonStyleState {
 }
 
 impl ButtonVariant {
+    /// picell: The background the application picked for this outline ([`crate::Theme::outline_fill`]).
+    fn themed_outline_fill(&self, state: ButtonStyleState, cx: &App) -> Option<Hsla> {
+        let theme = cx.theme();
+        let fill = theme.outline_fill?;
+        let color = match self {
+            Self::Primary => theme.primary,
+            Self::Danger => theme.danger,
+            Self::Warning => theme.warning,
+            Self::Success => theme.success,
+            Self::Info => theme.info,
+            _ => return None,
+        };
+        let opacity = match state {
+            ButtonStyleState::Normal => 0.1,
+            ButtonStyleState::Hovered => 0.2,
+            ButtonStyleState::Active => 0.4,
+        };
+        fill(color, opacity)
+    }
+
     fn outline_background(&self, state: ButtonStyleState, cx: &mut App) -> Background {
+        if let Some(fill) = self.themed_outline_fill(state, cx) {
+            return fill.into();
+        }
         match (self, state) {
             (Self::Default, ButtonStyleState::Normal) => cx.theme().input_background().into(),
             (Self::Default, ButtonStyleState::Hovered) => cx

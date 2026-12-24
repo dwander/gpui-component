@@ -234,6 +234,12 @@ pub struct Theme {
     /// follows theme switches. `None` draws nothing extra.
     #[serde(skip)]
     pub navigation_ring: Option<fn(&ThemeColor) -> Hsla>,
+    /// picell: Background of the colored outline buttons (primary, danger, warning, success,
+    /// info), from the variant's colour and the opacity the kit would lay it down at. Dark
+    /// colours at a low opacity only grey out a light surface, so an application can mix a
+    /// cleaner tint here. `None` (the picker, or its answer) keeps the kit's own background.
+    #[serde(skip)]
+    pub outline_fill: Option<fn(Hsla, f32) -> Option<Hsla>>,
     pub transparent: Hsla,
     /// Show the scrollbar mode, default: Scrolling
     #[serde(alias = "scrollbar_show")]
@@ -838,6 +844,7 @@ impl From<&ThemeColor> for Theme {
             dialog_shadow_alpha: DEFAULT_SHADOW_ALPHA,
             focus_ring: true,
             navigation_ring: None,
+            outline_fill: None,
             scrollbar_mode: ScrollbarMode::default(),
             notification: NotificationSettings::default(),
             list: ListSettings::default(),
