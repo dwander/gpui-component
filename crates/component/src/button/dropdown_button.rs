@@ -399,9 +399,8 @@ mod tests {
                 window.viewport_size(),
             )
         });
-        // [PiCell 포크 패치] A menu made scrollable by its item count caps itself
-        // to what the window can show, not to half of it (popup_menu.rs
-        // `AUTO_SCROLL_WINDOW_INSET`).
+        // [PiCell 포크 패치] A long menu caps itself to what the window can show,
+        // not to half of it (`PopupMenu::render`).
         assert!(
             menu.bottom() <= viewport.height && menu.size.height <= viewport.height,
             "a long menu stays inside the window instead of running off it, got {menu:?}"
