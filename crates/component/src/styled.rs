@@ -231,10 +231,11 @@ fn shadow_layer(y: f32, blur: f32, spread: f32, a: f32) -> BoxShadow {
     box_shadow(0., y, blur, spread, hsla(0., 0., 0., a))
 }
 
-/// 팝업/드롭다운/메뉴 그림자 (gpui `shadow_md` 프로파일, 가변 alpha).
+/// 팝업/드롭다운/메뉴 그림자 (가변 alpha). 가장자리를 잡는 둘째 겹은 gpui `shadow_md` 그대로고, 첫째 겹은 더 넓게
+/// 번진다 — `shadow_md` 의 6px 은 표면 바로 옆에 몰려 진하고 좁은 띠처럼 보였다. [`dialog_shadow_vec`] 보다는 좁게 둔다.
 pub fn popup_shadow_vec(alpha: f32) -> Vec<BoxShadow> {
     vec![
-        shadow_layer(4., 6., -1., alpha),
+        shadow_layer(4., 10., -2., alpha),
         shadow_layer(2., 4., -2., alpha),
     ]
 }
@@ -309,20 +310,11 @@ pub(crate) fn faded_shadow(shadows: &[BoxShadow], strength: f32) -> Vec<BoxShado
 /// a real 1px border rather than the translucent ring it puts on a popup, so
 /// there is no ring layer here. Its corner radius is left to the caller.
 ///
-/// The radii are Tailwind's halved, for the reason [`popover_shadow`] explains.
-///
-/// picell: `ink` is [`crate::Theme::dialog_shadow_alpha`] — shadcn's `0.1` all but
-/// vanishes in a dark theme. Fading it is [`faded_shadow`]'s job.
+/// picell: 번짐은 상류처럼 절반으로 줄이지 않고 다이얼로그와 같은 [`dialog_shadow_vec`] 을 쓴다 — 톤이 비슷한 패널 위에서
+/// 묻힌다. `ink` 는 [`crate::Theme::dialog_shadow_alpha`] 다(shadcn 의 `0.1` 은 어두운 테마에서 안 보인다). 옅게 하는
+/// 것은 [`faded_shadow`] 의 몫.
 pub(crate) fn toast_shadow(ink: f32) -> Vec<BoxShadow> {
-    let ink = hsla(0., 0., 0., ink);
-    vec![
-        BoxShadow::new(px(0.), px(10.), ink)
-            .blur_radius(px(7.5))
-            .spread_radius(px(-3.)),
-        BoxShadow::new(px(0.), px(4.), ink)
-            .blur_radius(px(3.))
-            .spread_radius(px(-4.)),
-    ]
+    dialog_shadow_vec(ink)
 }
 
 /// shadcn/ui's `shadow-sm`, the elevation it spends on a control raised out of
