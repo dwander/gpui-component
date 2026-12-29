@@ -168,9 +168,9 @@ pub(crate) fn popover_ring(cx: &App) -> Hsla {
 
 /// 표면 배경 불투명도 — 뒤를 블러가 눌러주므로 살짝 비치게 둔다.
 pub const FROSTED_BG_ALPHA: f32 = 0.82;
-/// 뒤 배경을 흐리는 반경(px). 크게 잡으면 뒤가 균일한 색으로 뭉개져 유리가 아니라 글로우로
-/// 보인다 — 뒤 형체를 알아볼 수 있을 만큼만 흐린다.
-pub const FROSTED_BLUR: f32 = 5.;
+/// 뒤 배경을 흐리는 반경(px). 뒤 형체는 알아볼 수 없게 뭉개고 색의 흐름만 남긴다(사용자 결정) — 형체가 남으면
+/// 글자 뒤에서 얼룩으로 읽힌다. 32 부터는 색의 흐름까지 고르게 섞여 그냥 불투명한 판처럼 보인다(사진 위 비교).
+pub const FROSTED_BLUR: f32 = 24.;
 /// 유리 테두리(림) 두께(px). 1px 짜리 중성 보더는 표면과 그림자 사이에 아무 여백이 없어
 /// **그림자가 테두리에서 곧바로 시작되는 것처럼** 보인다(가장자리가 지저분해진다). 조금 두꺼운
 /// 밝은 띠를 두르면 그 띠가 표면과 그림자를 갈라, 두께가 있는 유리 모서리로 읽힌다.
@@ -194,6 +194,22 @@ const FROSTED_RIM_ALPHA_DARK: f32 = 0.26;
 const FROSTED_RIM_ALPHA_LIGHT: f32 = 0.8;
 /// 표면 모서리 반경(px).
 pub const FROSTED_RADIUS: f32 = 8.;
+
+/// 메뉴 항목 호버·선택 막대 — 표면 위에 **글자색(잉크)을 옅게 얹는다**: 어두운 테마는 밝아지고
+/// 밝은 테마는 어두워진다. `accent` 토큰은 표면(`popover`)과 한 단계 차이라 반투명하게 얹으면
+/// 거의 안 보였다. 더 올리면(0.24) 막대 위 단축키 글자가 묻힌다.
+const MENU_HIGHLIGHT_ALPHA_DARK: f32 = 0.18;
+const MENU_HIGHLIGHT_ALPHA_LIGHT: f32 = 0.14;
+
+/// 메뉴 항목 호버·선택 막대 색 — 컨텍스트 메뉴(`PopupMenu`)와 앱이 직접 그리는 메뉴가 함께 쓴다.
+pub fn menu_highlight(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme.foreground.opacity(if theme.is_dark() {
+        MENU_HIGHLIGHT_ALPHA_DARK
+    } else {
+        MENU_HIGHLIGHT_ALPHA_LIGHT
+    })
+}
 
 /// 유리 림 색 — 표면 가장자리에 두르는 밝은 띠. 어느 테마에서든 표면보다 밝아야 하므로
 /// 흰색에 테마별 불투명도를 준다.

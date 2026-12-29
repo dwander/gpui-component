@@ -1,15 +1,11 @@
-use crate::{ActiveTheme, Disableable, StyledExt, h_flex};
+use crate::{ActiveTheme, Disableable, StyledExt, h_flex, menu_highlight};
 use gpui::{
-    AnyElement, App, Background, ClickEvent, ElementId, InteractiveElement, IntoElement,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement,
     MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, accesskit::Toggled, prelude::FluentBuilder as _,
 };
 use gpui_base::{A11yDisabledExt as _, LogicalStyledExt as _, TestSupportExt as _};
 use smallvec::SmallVec;
-
-/// 항목 호버/선택 막대 불투명도 — 불투명하면 반투명 메뉴 표면 위에 불투명 띠가 얹혀
-/// 블러가 그 줄에서만 끊겨 보인다. (`FROSTED_BG_ALPHA` 표면과 짝)
-const ITEM_HIGHLIGHT_ALPHA: f32 = 0.55;
 
 #[derive(IntoElement)]
 pub(crate) struct MenuItemElement {
@@ -175,14 +171,11 @@ impl RenderOnce for MenuItemElement {
                 this.on_hover(move |hovered, window, cx| (on_hover)(hovered, window, cx))
             })
             .when(!self.disabled, |this| {
-                let (highlight_bg, highlight_fg): (Background, _) = if self.danger {
-                    (cx.theme().danger.opacity(0.12).into(), cx.theme().danger)
+                let (highlight_bg, highlight_fg) = if self.danger {
+                    (cx.theme().danger.opacity(0.12), cx.theme().danger)
                 } else {
-                    (
-                        // [PiCell] 메뉴 표면이 반투명이라 호버/선택 막대도 비쳐야 블러와 어우러진다.
-                        cx.theme().tokens.accent.opacity(ITEM_HIGHLIGHT_ALPHA).into(),
-                        cx.theme().accent_foreground,
-                    )
+                    // [PiCell] 앱이 직접 그리는 메뉴와 같은 막대 — 표면 재질과 함께 `styled` 에 있다.
+                    (menu_highlight(cx), cx.theme().accent_foreground)
                 };
                 // Not `group_hover` on the item's own group: GPUI styles an
                 // element before registering its group, and that fallback keeps
